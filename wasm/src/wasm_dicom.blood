@@ -1,0 +1,118 @@
+namespace wasm_dicom
+
+pub const ERR_PARSE: i32 = -1
+pub const ERR_UNSUPPORTED_TS: i32 = -2
+pub const ERR_MISSING_PIXEL_DATA: i32 = -3
+pub const ERR_UNSUPPORTED_PIXEL_FORMAT: i32 = -4
+pub const ERR_FRAME_OUT_OF_RANGE: i32 = -5
+pub const ERR_IMAGE_TOO_LARGE: i32 = -6
+pub const ERR_BUFFER_TOO_SMALL: i32 = -7
+
+extern service BloodRt {
+    fn rt_alloc(size: std.ffi.CSize, align: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "blood_alloc"
+    fn rt_free(ptr: std.ffi.MutPtr<u8>, size: std.ffi.CSize) = "blood_free"
+}
+
+priv fn map_error(err: dicom.DicomError) -> i32 {
+    match err {
+        dicom.DicomError.UnsupportedTransferSyntax { .. } => ERR_UNSUPPORTED_TS,
+        dicom.DicomError.MissingPixelData => ERR_MISSING_PIXEL_DATA,
+        dicom.DicomError.UnsupportedPixelFormat { .. } => ERR_UNSUPPORTED_PIXEL_FORMAT,
+        dicom.DicomError.FrameOutOfRange { .. } => ERR_FRAME_OUT_OF_RANGE,
+        dicom.DicomError.ImageTooLarge { .. } => ERR_IMAGE_TOO_LARGE,
+        _ => ERR_PARSE,
+    }
+}
+
+@export("alloc")
+pub fn alloc(size: u32) -> std.ffi.MutPtr<u8> needs { BloodRt } {
+    if size == 0 {
+        return std.ffi.MutPtr.null()
+    }
+    BloodRt.rt_alloc(std.ffi.CSize.from_u64(size.to_u64()), std.ffi.CSize.from_u64(16))
+}
+
+@export("dealloc")
+pub fn dealloc(ptr: std.ffi.MutPtr<u8>, size: u32) needs { BloodRt } {
+    if std.ffi.MutPtr.is_null(ptr) || size == 0 {
+        return
+    }
+    BloodRt.rt_free(ptr, std.ffi.CSize.from_u64(size.to_u64()))
+}
+
+@export("dicom_inspect_json")
+pub fn dicom_inspect_json(input: [u8], mut out: [u8]) -> i32 {
+    let json = dicom.inspect_json(input) catch {
+        err => return map_error(err),
+    }
+    let bytes = std.bytes.of_str(json)
+    if bytes.len() > out.len() {
+        return ERR_BUFFER_TOO_SMALL
+    }
+    if bytes.len() > 0x7FFFFFFF {
+        return ERR_PARSE
+    }
+    for i in 0..bytes.len() {
+        out[i] = bytes[i]
+    }
+    bytes.len().to_i32()
+}
+
+@export("dicom_render_rgba")
+pub fn dicom_render_rgba(
+    input: [u8],
+    frame: u32,
+    wc: f64,
+    ww: f64,
+    mut out_rgba: [u8],
+    mut out_dims: [u32],
+) -> i32 {
+    let opts = if ww > 0.0 {
+        dicom.RenderOptions {
+            frame: frame,
+            window_center: .Some(wc),
+            window_width: .Some(ww),
+        }
+    } else {
+        dicom.RenderOptions {
+            frame: frame,
+            window_center: .None,
+            window_width: .None,
+        }
+    }
+    let img = dicom.render_rgba(input, opts) catch {
+        err => return map_error(err),
+    }
+    if out_dims.len() >= 2 {
+        out_dims[0] = img.width
+        out_dims[1] = img.height
+    }
+    let needed = img.rgba.len()
+    if needed > out_rgba.len() {
+        return ERR_BUFFER_TOO_SMALL
+    }
+    if needed > 0x7FFFFFFF {
+        return ERR_IMAGE_TOO_LARGE
+    }
+    for i in 0..needed {
+        out_rgba[i] = img.rgba[i]
+    }
+    needed.to_i32()
+}
+
+@export("dicom_anonymize")
+pub fn dicom_anonymize(input: [u8], mut out: [u8]) -> i32 {
+    let anon = dicom.anonymize_default(input) catch {
+        err => return map_error(err),
+    }
+    if anon.len() > out.len() {
+        return ERR_BUFFER_TOO_SMALL
+    }
+    if anon.len() > 0x7FFFFFFF {
+        return ERR_PARSE
+    }
+    for i in 0..anon.len() {
+        out[i] = anon[i]
+    }
+    anon.len().to_i32()
+}

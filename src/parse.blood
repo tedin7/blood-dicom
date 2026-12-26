@@ -1,0 +1,640 @@
+namespace dicom
+
+@derive(Copy)
+priv struct ParseState {
+    element_count: u64,
+    sequence_count: u64,
+}
+
+pub fn parse(bytes: [u8]) -> DicomFile fails { DicomError } {
+    if bytes.len() > MAX_FILE_BYTES {
+        fail DicomError.FileTooLarge
+    }
+    if bytes.len() < 132 {
+        fail DicomError.TooShort
+    }
+    if bytes[128] != 'D' || bytes[129] != 'I' || bytes[130] != 'C' || bytes[131] != 'M' {
+        fail DicomError.NotDicom
+    }
+
+    let preamble = Vec.with_capacity<u8>(128)
+    for i in 0..128 {
+        preamble.push(bytes[i])
+    }
+
+    let state = ParseState {
+        element_count: 0,
+        sequence_count: 0,
+    }
+
+    // Parse File Meta Information (group 0002), always Explicit VR Little Endian.
+    let pos: u64 = 132
+    let meta_elements = Vec.new<DicomElement>()
+    let meta_end: Option<u64> = .None
+    let ts_uid = TS_EXPLICIT_VR_LE
+
+    while pos < bytes.len() {
+        if meta_end is .Some(end_pos) {
+            if pos >= end_pos {
+                break
+            }
+        }
+        if bytes.len() - pos < 4 {
+            break
+        }
+        let peek_group = read_u16_at(bytes, pos, false)
+        if peek_group != 0x0002 {
+            break
+        }
+        let r = std.bytes.Reader.new(bytes)
+        let _ = r.seek(pos)
+        let el = read_element(mut r, false, true, 0, mut state)?
+        pos = r.pos()
+
+        if Tag.eq_ge(el.tag, 0x0002, 0x0000) {
+            if el.value.len() >= 4 {
+                let gl = read_u32_at(el.value.view_of(), 0, false).to_u64()
+                if gl > bytes.len() - pos {
+                    // Clamp rather than overflow; group boundary check stops on group != 0002 anyway.
+                    meta_end = .Some(bytes.len())
+                } else {
+                    meta_end = .Some(pos + gl)
+                }
+            }
+            // Do not store stale 0002,0000; it is recomputed when writing.
+            continue
+        }
+        if Tag.eq_ge(el.tag, 0x0002, 0x0010) {
+            let parsed_uid = decode_dicom_string(el.value.view_of())
+            if !parsed_uid.is_empty() {
+                ts_uid = parsed_uid
+            }
+        }
+        meta_elements.push(move el)
+    }
+
+    let ts = classify_transfer_syntax(ts_uid)
+    let big_endian = TransferSyntax.is_big_endian(ts)
+    let explicit_vr = TransferSyntax.is_explicit_vr(ts)
+    let is_compressed = TransferSyntax.is_compressed(ts)
+
+    let elements = Vec.new<DicomElement>()
+    // For Deflated Explicit VR Little Endian, the dataset itself is zlib-deflated;
+    // return File Meta Information without attempting to parse compressed bytes as tags.
+    if ts_uid != TS_DEFLATED_EXPLICIT_VR_LE && pos < bytes.len() {
+        let r = std.bytes.Reader.new(bytes)
+        let _ = r.seek(pos)
+        while r.remaining() > 0 {
+            if r.remaining() < 4 {
+                if is_compressed {
+                    break
+                }
+                fail DicomError.Truncated { at: r.pos() }
+            }
+            let el = read_element(mut r, big_endian, explicit_vr, 0, mut state)?
+            elements.push(move el)
+        }
+    }
+
+    let meta = default_meta()
+    meta.transfer_syntax_uid = ts_uid
+    meta.transfer_syntax = ts
+    meta.is_compressed = is_compressed
+    meta.element_count = state.element_count
+    meta.sequence_count = state.sequence_count
+    populate_meta_from_elements(elements.view_of(), big_endian, mut meta)
+
+    DicomFile {
+        preamble: move preamble,
+        meta_elements: move meta_elements,
+        elements: move elements,
+        meta: move meta,
+    }
+}
+
+priv fn read_element(
+    mut r: std.bytes.Reader,
+    big_endian: bool,
+    explicit_vr: bool,
+    depth: u64,
+    mut state: ParseState,
+) -> DicomElement fails { DicomError } {
+    if depth > MAX_NESTING_DEPTH {
+        fail DicomError.MaxDepthExceeded { depth: depth }
+    }
+    if state.element_count >= MAX_ELEMENTS {
+        fail DicomError.TooManyElements { limit: MAX_ELEMENTS }
+    }
+    let start = r.pos()
+    let group = read_u16_r(mut r, big_endian)?
+    let element = read_u16_r(mut r, big_endian)?
+    let tag = Tag.new(group, element)
+
+    state.element_count = state.element_count + 1
+
+    let vr = ""
+    let length: u32 = 0
+    if explicit_vr {
+        let b0 = read_u8_r(mut r)?
+        let b1 = read_u8_r(mut r)?
+        if !std.text.is_ascii_upper(b0) || !std.text.is_ascii_upper(b1) {
+            fail DicomError.Malformed { at: start, reason: "invalid VR characters" }
+        }
+        let vr_bytes = [b0, b1]
+        vr = std.text.from_utf8_slice(vr_bytes) catch {
+            std.Malformed { .. } => fail DicomError.Malformed { at: start, reason: "invalid VR UTF-8" },
+        }
+        if is_extended_vr(vr) {
+            let _res = read_u16_r(mut r, big_endian)?
+            length = read_u32_r(mut r, big_endian)?
+        } else {
+            length = read_u16_r(mut r, big_endian)?.to_u32()
+        }
+    } else {
+        length = read_u32_r(mut r, big_endian)?
+        vr = infer_implicit_vr(tag)
+    }
+
+    let undef = length == 0xFFFFFFFF
+
+    if undef {
+        if vr == "SQ" || (!explicit_vr && peek_starts_with_item_or_delim(r, big_endian)) {
+            state.sequence_count = state.sequence_count + 1
+            let items = read_sequence_undef(mut r, big_endian, explicit_vr, depth + 1, mut state)?
+            return DicomElement {
+                tag: tag,
+                vr: if vr.is_empty() { "SQ" } else { vr },
+                explicit_vr: explicit_vr,
+                undefined_length: true,
+                value: [],
+                items: move items,
+            }
+        }
+        if Tag.is_pixel_data(tag) {
+            let items = read_encapsulated_items(mut r, big_endian, mut state)?
+            return DicomElement {
+                tag: tag,
+                vr: if vr.is_empty() { "OB" } else { vr },
+                explicit_vr: explicit_vr,
+                undefined_length: true,
+                value: [],
+                items: move items,
+            }
+        }
+        fail DicomError.Malformed { at: start, reason: "undefined length on non-sequence element" }
+    }
+
+    let len_u64 = length.to_u64()
+    if len_u64 > MAX_ELEMENT_LENGTH {
+        fail DicomError.ElementTooLarge { length: len_u64 }
+    }
+    if len_u64 > r.remaining() {
+        fail DicomError.Truncated { at: r.pos() }
+    }
+
+    if vr == "SQ" {
+        state.sequence_count = state.sequence_count + 1
+        let items = read_sequence_defined(mut r, len_u64, big_endian, explicit_vr, depth + 1, mut state)?
+        return DicomElement {
+            tag: tag,
+            vr: "SQ",
+            explicit_vr: explicit_vr,
+            undefined_length: false,
+            value: [],
+            items: move items,
+        }
+    }
+
+    let slice = r.take(len_u64) ?? fail DicomError.Truncated { at: r.pos() }
+    let val = copy_slice(slice)
+    DicomElement {
+        tag: tag,
+        vr: vr,
+        explicit_vr: explicit_vr,
+        undefined_length: false,
+        value: move val,
+        items: [],
+    }
+}
+
+priv fn read_sequence_undef(
+    mut r: std.bytes.Reader,
+    big_endian: bool,
+    explicit_vr: bool,
+    depth: u64,
+    mut state: ParseState,
+) -> Vec<DicomItem> fails { DicomError } {
+    if depth > MAX_NESTING_DEPTH {
+        fail DicomError.MaxDepthExceeded { depth: depth }
+    }
+    let items = Vec.new<DicomItem>()
+    loop {
+        if r.remaining() < 8 {
+            fail DicomError.Truncated { at: r.pos() }
+        }
+        let g = read_u16_r(mut r, big_endian)?
+        let e = read_u16_r(mut r, big_endian)?
+        let t = Tag.new(g, e)
+        let item_len = read_u32_r(mut r, big_endian)?
+        if Tag.is_seq_delim(t) {
+            break
+        }
+        if !Tag.is_item(t) {
+            fail DicomError.Malformed { at: r.pos(), reason: "expected sequence item tag (FFFE,E000)" }
+        }
+        if item_len == 0xFFFFFFFF {
+            let elems = read_item_undef(mut r, big_endian, explicit_vr, depth, mut state)?
+            items.push(DicomItem {
+                undefined_length: true,
+                is_raw: false,
+                raw: [],
+                elements: move elems,
+            })
+        } else {
+            let len_u64 = item_len.to_u64()
+            if len_u64 > MAX_ELEMENT_LENGTH {
+                fail DicomError.ElementTooLarge { length: len_u64 }
+            }
+            if len_u64 > r.remaining() {
+                fail DicomError.Truncated { at: r.pos() }
+            }
+            let elems = read_item_defined(mut r, len_u64, big_endian, explicit_vr, depth, mut state)?
+            items.push(DicomItem {
+                undefined_length: false,
+                is_raw: false,
+                raw: [],
+                elements: move elems,
+            })
+        }
+    }
+    items
+}
+
+priv fn read_sequence_defined(
+    mut r: std.bytes.Reader,
+    seq_len: u64,
+    big_endian: bool,
+    explicit_vr: bool,
+    depth: u64,
+    mut state: ParseState,
+) -> Vec<DicomItem> fails { DicomError } {
+    if depth > MAX_NESTING_DEPTH {
+        fail DicomError.MaxDepthExceeded { depth: depth }
+    }
+    let slice = r.take(seq_len) ?? fail DicomError.Truncated { at: r.pos() }
+    let sub = std.bytes.Reader.new(slice)
+    let items = Vec.new<DicomItem>()
+    while sub.remaining() > 0 {
+        if sub.remaining() < 8 {
+            fail DicomError.Truncated { at: r.pos() }
+        }
+        let g = read_u16_r(mut sub, big_endian)?
+        let e = read_u16_r(mut sub, big_endian)?
+        let t = Tag.new(g, e)
+        let item_len = read_u32_r(mut sub, big_endian)?
+        if !Tag.is_item(t) {
+            fail DicomError.Malformed { at: r.pos(), reason: "expected sequence item tag (FFFE,E000)" }
+        }
+        if item_len == 0xFFFFFFFF {
+            let elems = read_item_undef(mut sub, big_endian, explicit_vr, depth, mut state)?
+            items.push(DicomItem {
+                undefined_length: true,
+                is_raw: false,
+                raw: [],
+                elements: move elems,
+            })
+        } else {
+            let len_u64 = item_len.to_u64()
+            if len_u64 > MAX_ELEMENT_LENGTH {
+                fail DicomError.ElementTooLarge { length: len_u64 }
+            }
+            if len_u64 > sub.remaining() {
+                fail DicomError.Truncated { at: r.pos() }
+            }
+            let elems = read_item_defined(mut sub, len_u64, big_endian, explicit_vr, depth, mut state)?
+            items.push(DicomItem {
+                undefined_length: false,
+                is_raw: false,
+                raw: [],
+                elements: move elems,
+            })
+        }
+    }
+    items
+}
+
+priv fn read_item_undef(
+    mut r: std.bytes.Reader,
+    big_endian: bool,
+    explicit_vr: bool,
+    depth: u64,
+    mut state: ParseState,
+) -> Vec<DicomElement> fails { DicomError } {
+    let elems = Vec.new<DicomElement>()
+    loop {
+        if r.remaining() < 4 {
+            fail DicomError.Truncated { at: r.pos() }
+        }
+        let pg = read_u16_at(r.view_of(), r.pos(), big_endian)
+        let pe = read_u16_at(r.view_of(), r.pos() + 2, big_endian)
+        if pg == 0xFFFE && pe == 0xE00D {
+            let _ = r.skip(4)
+            let _delim_len = read_u32_r(mut r, big_endian)?
+            break
+        }
+        if pg == 0xFFFE && pe == 0xE0DD {
+            fail DicomError.Malformed { at: r.pos(), reason: "missing item delimitation tag (FFFE,E00D)" }
+        }
+        let el = read_element(mut r, big_endian, explicit_vr, depth, mut state)?
+        elems.push(move el)
+    }
+    elems
+}
+
+priv fn read_item_defined(
+    mut r: std.bytes.Reader,
+    item_len: u64,
+    big_endian: bool,
+    explicit_vr: bool,
+    depth: u64,
+    mut state: ParseState,
+) -> Vec<DicomElement> fails { DicomError } {
+    let slice = r.take(item_len) ?? fail DicomError.Truncated { at: r.pos() }
+    let sub = std.bytes.Reader.new(slice)
+    let elems = Vec.new<DicomElement>()
+    while sub.remaining() > 0 {
+        let el = read_element(mut sub, big_endian, explicit_vr, depth, mut state)?
+        elems.push(move el)
+    }
+    elems
+}
+
+priv fn read_encapsulated_items(
+    mut r: std.bytes.Reader,
+    big_endian: bool,
+    mut state: ParseState,
+) -> Vec<DicomItem> fails { DicomError } {
+    let items = Vec.new<DicomItem>()
+    loop {
+        if r.remaining() < 8 {
+            fail DicomError.Truncated { at: r.pos() }
+        }
+        let g = read_u16_r(mut r, big_endian)?
+        let e = read_u16_r(mut r, big_endian)?
+        let t = Tag.new(g, e)
+        let frag_len = read_u32_r(mut r, big_endian)?
+        if Tag.is_seq_delim(t) {
+            break
+        }
+        if !Tag.is_item(t) {
+            fail DicomError.Malformed { at: r.pos(), reason: "expected encapsulated pixel fragment (FFFE,E000)" }
+        }
+        if state.element_count >= MAX_ELEMENTS {
+            fail DicomError.TooManyElements { limit: MAX_ELEMENTS }
+        }
+        state.element_count = state.element_count + 1
+        let len_u64 = frag_len.to_u64()
+        if len_u64 > MAX_ELEMENT_LENGTH {
+            fail DicomError.ElementTooLarge { length: len_u64 }
+        }
+        if len_u64 > r.remaining() {
+            fail DicomError.Truncated { at: r.pos() }
+        }
+        let slice = r.take(len_u64) ?? fail DicomError.Truncated { at: r.pos() }
+        items.push(DicomItem {
+            undefined_length: false,
+            is_raw: true,
+            raw: copy_slice(slice),
+            elements: [],
+        })
+    }
+    items
+}
+
+priv fn peek_starts_with_item_or_delim(r: std.bytes.Reader, big_endian: bool) -> bool {
+    if r.remaining() < 4 {
+        return false
+    }
+    let g = read_u16_at(r.view_of(), r.pos(), big_endian)
+    let e = read_u16_at(r.view_of(), r.pos() + 2, big_endian)
+    g == 0xFFFE && (e == 0xE000 || e == 0xE0DD)
+}
+
+priv fn infer_implicit_vr(tag: Tag) -> str {
+    let g = tag.group
+    let e = tag.element
+    if g == 0x0008 {
+        if e == 0x0020 || e == 0x0021 || e == 0x0022 || e == 0x0023 { return "DA" }
+        if e == 0x0060 { return "CS" }
+        if e == 0x0080 || e == 0x1030 || e == 0x103E || e == 0x1040 { return "LO" }
+        if e == 0x0081 { return "ST" }
+        if e == 0x0090 || e == 0x1048 || e == 0x1050 || e == 0x1060 || e == 0x1070 { return "PN" }
+        if e == 0x0050 { return "SH" }
+        if e == 0x0082 || e == 0x0096 || e == 0x1049 || e == 0x1052 || e == 0x1062 || e == 0x1072 { return "SQ" }
+        if e == 0x0016 || e == 0x0018 || e == 0x1155 { return "UI" }
+    }
+    if g == 0x0010 {
+        if e == 0x0010 || e == 0x1001 { return "PN" }
+        if e == 0x0020 || e == 0x1000 || e == 0x1040 { return "LO" }
+        if e == 0x0030 { return "DA" }
+        if e == 0x0040 { return "CS" }
+    }
+    if g == 0x0028 {
+        if e == 0x0002 || e == 0x0006 || e == 0x0010 || e == 0x0011
+            || e == 0x0100 || e == 0x0101 || e == 0x0102 || e == 0x0103
+        {
+            return "US"
+        }
+        if e == 0x0004 { return "CS" }
+        if e == 0x0008 { return "IS" }
+        if e == 0x1050 || e == 0x1051 || e == 0x1052 || e == 0x1053 { return "DS" }
+    }
+    if g == 0x7FE0 && e == 0x0010 { return "OW" }
+    ""
+}
+
+priv fn populate_meta_from_elements(elems: [DicomElement], big_endian: bool, mut meta: DicomMeta) {
+    for el in elems {
+        let g = el.tag.group
+        let e = el.tag.element
+        let v = el.value.view_of()
+
+        if g == 0x0008 {
+            if e == 0x0020 { meta.study_date = decode_dicom_string(v) }
+            else if e == 0x0060 { meta.modality = decode_dicom_string(v) }
+            else if e == 0x0080 { meta.institution_name = decode_dicom_string(v) }
+            else if e == 0x1030 { meta.study_description = decode_dicom_string(v) }
+            else if e == 0x103E { meta.series_description = decode_dicom_string(v) }
+        } else if g == 0x0010 {
+            if e == 0x0010 { meta.patient_name = decode_dicom_string(v) }
+            else if e == 0x0020 { meta.patient_id = decode_dicom_string(v) }
+            else if e == 0x0030 { meta.patient_birth_date = decode_dicom_string(v) }
+            else if e == 0x0040 { meta.patient_sex = decode_dicom_string(v) }
+        } else if g == 0x0028 {
+            if e == 0x0002 {
+                if decode_u16_value(v, el.vr, big_endian) is .Some(n) { meta.samples_per_pixel = n }
+            } else if e == 0x0004 {
+                meta.photometric_interpretation = decode_dicom_string(v)
+            } else if e == 0x0006 {
+                if decode_u16_value(v, el.vr, big_endian) is .Some(n) { meta.planar_configuration = n }
+            } else if e == 0x0008 {
+                if decode_u32_from_text_or_bin(v, el.vr, big_endian) is .Some(n) {
+                    if n >= 1 { meta.number_of_frames = n }
+                }
+            } else if e == 0x0010 {
+                if decode_u16_value(v, el.vr, big_endian) is .Some(n) { meta.rows = n.to_u32() }
+            } else if e == 0x0011 {
+                if decode_u16_value(v, el.vr, big_endian) is .Some(n) { meta.columns = n.to_u32() }
+            } else if e == 0x0100 {
+                if decode_u16_value(v, el.vr, big_endian) is .Some(n) { meta.bits_allocated = n }
+            } else if e == 0x0101 {
+                if decode_u16_value(v, el.vr, big_endian) is .Some(n) { meta.bits_stored = n }
+            } else if e == 0x0102 {
+                if decode_u16_value(v, el.vr, big_endian) is .Some(n) { meta.high_bit = n }
+            } else if e == 0x0103 {
+                if decode_u16_value(v, el.vr, big_endian) is .Some(n) { meta.pixel_representation = n }
+            } else if e == 0x1050 {
+                if decode_first_f64(v) is .Some(x) { meta.window_center = .Some(x) }
+            } else if e == 0x1051 {
+                if decode_first_f64(v) is .Some(x) { meta.window_width = .Some(x) }
+            } else if e == 0x1052 {
+                if decode_first_f64(v) is .Some(x) { meta.rescale_intercept = x }
+            } else if e == 0x1053 {
+                if decode_first_f64(v) is .Some(x) { meta.rescale_slope = x }
+            }
+        } else if g == 0x7FE0 && e == 0x0010 {
+            if el.value.len() > 0 || el.items.len() > 0 {
+                meta.has_pixel_data = true
+            }
+        }
+    }
+}
+
+pub fn decode_dicom_string(bytes: [u8]) -> str {
+    let start: u64 = 0
+    let end: u64 = bytes.len()
+    while start < end && is_trim_byte(bytes[start]) {
+        start = start + 1
+    }
+    while end > start && is_trim_byte(bytes[end - 1]) {
+        end = end - 1
+    }
+    if start >= end {
+        return ""
+    }
+    std.text.from_utf8_lossy(bytes[start..end])
+}
+
+priv fn is_trim_byte(b: u8) -> bool {
+    b == 0x00 || b == 0x20 || b == '\t' || b == '\r' || b == '\n'
+}
+
+priv fn decode_first_f64(bytes: [u8]) -> Option<f64> {
+    let s = decode_dicom_string(bytes)
+    if s.is_empty() {
+        return .None
+    }
+    let part = first_vm_component(s)
+    if part.is_empty() {
+        return .None
+    }
+    let val = std.num.parse_f64(part) catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(val)
+}
+
+priv fn first_vm_component(s: str) -> str {
+    let pos = s.find("\\") catch {
+        NotFound => return s.trim(),
+    }
+    s[0..pos].trim()
+}
+
+priv fn decode_u16_value(bytes: [u8], vr: str, big_endian: bool) -> Option<u16> {
+    if vr == "US" || (vr.is_empty() && bytes.len() == 2) {
+        if bytes.len() >= 2 {
+            return .Some(read_u16_at(bytes, 0, big_endian))
+        }
+    }
+    if vr == "SS" {
+        if bytes.len() >= 2 {
+            let u = read_u16_at(bytes, 0, big_endian)
+            return .Some(u)
+        }
+    }
+    if bytes.len() == 2 && (vr.is_empty() || vr == "OB" || vr == "OW" || vr == "UN") {
+        return .Some(read_u16_at(bytes, 0, big_endian))
+    }
+    let s = decode_dicom_string(bytes)
+    if s.is_empty() {
+        return .None
+    }
+    let n = std.num.parse_u16(first_vm_component(s)) catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    .Some(n)
+}
+
+priv fn decode_u32_from_text_or_bin(bytes: [u8], vr: str, big_endian: bool) -> Option<u32> {
+    if vr == "UL" && bytes.len() >= 4 {
+        return .Some(read_u32_at(bytes, 0, big_endian))
+    }
+    if vr == "US" && bytes.len() >= 2 {
+        return .Some(read_u16_at(bytes, 0, big_endian).to_u32())
+    }
+    let s = decode_dicom_string(bytes)
+    if s.is_empty() {
+        return .None
+    }
+    let n = std.num.parse_u32(first_vm_component(s)) catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    .Some(n)
+}
+
+pub fn read_u16_at(bytes: [u8], at: u64, big_endian: bool) -> u16 {
+    let b0 = bytes[at].to_u16()
+    let b1 = bytes[at + 1].to_u16()
+    if big_endian {
+        (b0 << 8) | b1
+    } else {
+        b0 | (b1 << 8)
+    }
+}
+
+pub fn read_u32_at(bytes: [u8], at: u64, big_endian: bool) -> u32 {
+    let b0 = bytes[at].to_u32()
+    let b1 = bytes[at + 1].to_u32()
+    let b2 = bytes[at + 2].to_u32()
+    let b3 = bytes[at + 3].to_u32()
+    if big_endian {
+        (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+    } else {
+        b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    }
+}
+
+priv fn read_u8_r(mut r: std.bytes.Reader) -> u8 fails { DicomError } {
+    r.u8() ?? fail DicomError.Truncated { at: r.pos() }
+}
+
+priv fn read_u16_r(mut r: std.bytes.Reader, big_endian: bool) -> u16 fails { DicomError } {
+    let v = if big_endian { r.u16_be() } else { r.u16_le() }
+    v ?? fail DicomError.Truncated { at: r.pos() }
+}
+
+priv fn read_u32_r(mut r: std.bytes.Reader, big_endian: bool) -> u32 fails { DicomError } {
+    let v = if big_endian { r.u32_be() } else { r.u32_le() }
+    v ?? fail DicomError.Truncated { at: r.pos() }
+}
+
+priv fn copy_slice(src: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(src.len())
+    for b in src {
+        out.push(b)
+    }
+    out
+}

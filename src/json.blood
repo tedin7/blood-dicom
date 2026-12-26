@@ -1,0 +1,56 @@
+namespace dicom
+
+pub fn meta_to_json(meta: DicomMeta) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("patient_name", meta.patient_name)
+    w.field_str("patient_id", meta.patient_id)
+    w.field_str("patient_birth_date", meta.patient_birth_date)
+    w.field_str("patient_sex", meta.patient_sex)
+    w.field_str("study_date", meta.study_date)
+    w.field_str("modality", meta.modality)
+    w.field_str("study_description", meta.study_description)
+    w.field_str("series_description", meta.series_description)
+    w.field_str("institution_name", meta.institution_name)
+    w.field_str("transfer_syntax_uid", meta.transfer_syntax_uid)
+    w.field_bool("is_compressed", meta.is_compressed)
+    w.field_u64("rows", meta.rows.to_u64())
+    w.field_u64("columns", meta.columns.to_u64())
+    w.field_u64("bits_allocated", meta.bits_allocated.to_u64())
+    w.field_u64("bits_stored", meta.bits_stored.to_u64())
+    w.field_u64("high_bit", meta.high_bit.to_u64())
+    w.field_u64("pixel_representation", meta.pixel_representation.to_u64())
+    w.field_u64("samples_per_pixel", meta.samples_per_pixel.to_u64())
+    w.field_u64("planar_configuration", meta.planar_configuration.to_u64())
+    w.field_str("photometric_interpretation", meta.photometric_interpretation)
+    write_opt_finite_f64(mut w, "window_center", meta.window_center)
+    write_opt_finite_f64(mut w, "window_width", meta.window_width)
+    write_finite_f64(mut w, "rescale_slope", meta.rescale_slope)
+    write_finite_f64(mut w, "rescale_intercept", meta.rescale_intercept)
+    w.field_u64("number_of_frames", meta.number_of_frames.to_u64())
+    w.field_bool("has_pixel_data", meta.has_pixel_data)
+    w.field_u64("element_count", meta.element_count)
+    w.field_u64("sequence_count", meta.sequence_count)
+    w.end_object()
+    std.json.Writer.finish(move w)
+}
+
+priv fn is_finite_f64(x: f64) -> bool {
+    // NaN fails self-equality; Inf fails subtraction finiteness.
+    x == x && (x - x) == 0.0
+}
+
+priv fn write_finite_f64(mut w: std.json.Writer, name: str, x: f64) {
+    if is_finite_f64(x) {
+        w.field_f64(name, x)
+    } else {
+        w.field_null(name)
+    }
+}
+
+priv fn write_opt_finite_f64(mut w: std.json.Writer, name: str, opt: Option<f64>) {
+    match opt {
+        .Some(x) => write_finite_f64(mut w, name, x),
+        .None => w.field_null(name),
+    }
+}

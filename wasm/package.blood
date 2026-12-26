@@ -1,0 +1,18 @@
+Package {
+    name: "wasm_dicom"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "dicom", source: .Path { path: ".." }, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "blood_alloc",
+            "blood_free",
+            "alloc",
+            "dealloc",
+            "dicom_inspect_json",
+            "dicom_render_rgba",
+            "dicom_anonymize",
+        ]
+    }
+}

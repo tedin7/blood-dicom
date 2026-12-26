@@ -1,0 +1,334 @@
+namespace dicom
+
+pub fn is_phi_tag(tag: Tag) -> bool {
+    let g = tag.group
+    let e = tag.element
+    if g == 0x0010 {
+        return true
+    }
+    if g == 0x0008 {
+        return e == 0x0050
+            || e == 0x0080
+            || e == 0x0081
+            || e == 0x0082
+            || e == 0x0090
+            || e == 0x0092
+            || e == 0x0094
+            || e == 0x0096
+            || e == 0x1040
+            || e == 0x1048
+            || e == 0x1049
+            || e == 0x1050
+            || e == 0x1052
+            || e == 0x1060
+            || e == 0x1062
+            || e == 0x1070
+            || e == 0x1072
+            || e == 0x1155
+    }
+    false
+}
+
+pub fn anonymize_file(file: DicomFile, opts: AnonOptions) -> Vec<u8> fails { DicomError } {
+    let ts = file.meta.transfer_syntax
+
+    let anon_elems = Vec.with_capacity<DicomElement>(file.elements.len())
+    for el in file.elements {
+        anon_elems.push(scrub_element(el, opts, 0)?)
+    }
+
+    write_part10(file.meta_elements.view_of(), anon_elems.view_of(), ts)?
+}
+
+priv fn scrub_element(el: DicomElement, opts: AnonOptions, depth: u64) -> DicomElement fails { DicomError } {
+    if depth > MAX_NESTING_DEPTH {
+        fail DicomError.MaxDepthExceeded { depth: depth }
+    }
+    let tag = el.tag
+    let g = tag.group
+    let e = tag.element
+
+    // If this element is a sequence (has items or VR == "SQ"):
+    if el.vr == "SQ" {
+        if is_phi_tag(tag) {
+            return DicomElement {
+                tag: tag,
+                vr: el.vr.clone(),
+                explicit_vr: el.explicit_vr,
+                undefined_length: el.undefined_length,
+                value: [],
+                items: [],
+            }
+        }
+        let new_items = Vec.with_capacity<DicomItem>(el.items.len())
+        for item in el.items {
+            if item.is_raw {
+                let raw_copy = Vec.with_capacity<u8>(item.raw.len())
+                for b in item.raw {
+                    raw_copy.push(b)
+                }
+                new_items.push(DicomItem {
+                    undefined_length: item.undefined_length,
+                    is_raw: true,
+                    raw: move raw_copy,
+                    elements: [],
+                })
+            } else {
+                let scrubbed = Vec.with_capacity<DicomElement>(item.elements.len())
+                for child in item.elements {
+                    scrubbed.push(scrub_element(child, opts, depth + 1)?)
+                }
+                new_items.push(DicomItem {
+                    undefined_length: item.undefined_length,
+                    is_raw: false,
+                    raw: [],
+                    elements: move scrubbed,
+                })
+            }
+        }
+        return DicomElement {
+            tag: tag,
+            vr: el.vr.clone(),
+            explicit_vr: el.explicit_vr,
+            undefined_length: el.undefined_length,
+            value: [],
+            items: move new_items,
+        }
+    }
+
+    // Specific replacement values for key PHI tags.
+    if g == 0x0010 && e == 0x0010 {
+        return make_text_element(el, opts.patient_name)
+    }
+    if g == 0x0010 && e == 0x0020 {
+        return make_text_element(el, opts.patient_id)
+    }
+    if g == 0x0010 && e == 0x0030 {
+        if opts.replace_dates {
+            return make_text_element(el, "")
+        }
+        return clone_element(el)
+    }
+    if g == 0x0008 && e == 0x0080 {
+        return make_text_element(el, opts.institution_name)
+    }
+    if is_phi_tag(tag) {
+        return make_text_element(el, "")
+    }
+
+    clone_element(el)
+}
+
+priv fn make_text_element(el: DicomElement, text: str) -> DicomElement {
+    let val = Vec.with_capacity<u8>(text.len())
+    for i in 0..text.len() {
+        val.push(text.byte(i))
+    }
+    DicomElement {
+        tag: el.tag,
+        vr: el.vr.clone(),
+        explicit_vr: el.explicit_vr,
+        undefined_length: false,
+        value: move val,
+        items: [],
+    }
+}
+
+priv fn clone_element(el: DicomElement) -> DicomElement {
+    let val = Vec.with_capacity<u8>(el.value.len())
+    for b in el.value {
+        val.push(b)
+    }
+    let items = Vec.with_capacity<DicomItem>(el.items.len())
+    for item in el.items {
+        let raw_copy = Vec.with_capacity<u8>(item.raw.len())
+        for b in item.raw {
+            raw_copy.push(b)
+        }
+        let child_elems = Vec.with_capacity<DicomElement>(item.elements.len())
+        for child in item.elements {
+            child_elems.push(clone_element(child))
+        }
+        items.push(DicomItem {
+            undefined_length: item.undefined_length,
+            is_raw: item.is_raw,
+            raw: move raw_copy,
+            elements: move child_elems,
+        })
+    }
+    DicomElement {
+        tag: el.tag,
+        vr: el.vr.clone(),
+        explicit_vr: el.explicit_vr,
+        undefined_length: el.undefined_length,
+        value: move val,
+        items: move items,
+    }
+}
+
+pub fn write_part10(
+    meta_elements: [DicomElement],
+    elements: [DicomElement],
+    ts: TransferSyntax,
+) -> Vec<u8> fails { DicomError } {
+    let big_endian = TransferSyntax.is_big_endian(ts)
+    let explicit_vr = TransferSyntax.is_explicit_vr(ts)
+    let out = std.bytes.Bytes.new()
+
+    // 128-byte zero preamble + "DICM" magic.
+    for _ in 0..128 {
+        out.push_byte(0)
+    }
+    out.push_str("DICM")
+
+    // Group 0002 File Meta Information (always Explicit VR Little Endian).
+    let meta_body = std.bytes.Bytes.new()
+    for el in meta_elements {
+        if Tag.eq_ge(el.tag, 0x0002, 0x0000) {
+            continue
+        }
+        write_element(mut meta_body, el, false, true, 0)?
+    }
+
+    // Write 0002,0000 File Meta Information Group Length (UL, length 4).
+    out.push_u16_le(0x0002)
+    out.push_u16_le(0x0000)
+    out.push_str("UL")
+    out.push_u16_le(4)
+    out.push_u32_le(meta_body.len().to_u32())
+    out.push_bytes(meta_body.view_of())
+
+    // Write dataset in its transfer syntax.
+    for el in elements {
+        write_element(mut out, el, big_endian, explicit_vr, 0)?
+    }
+
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn write_element(
+    mut out: std.bytes.Bytes,
+    el: DicomElement,
+    big_endian: bool,
+    explicit_vr: bool,
+    depth: u64,
+) -> () fails { DicomError } {
+    if depth > MAX_NESTING_DEPTH {
+        fail DicomError.MaxDepthExceeded { depth: depth }
+    }
+    push_u16(mut out, el.tag.group, big_endian)
+    push_u16(mut out, el.tag.element, big_endian)
+
+    let vr = if el.vr.is_empty() { "UN" } else { el.vr }
+
+    if vr == "SQ" || (Tag.is_pixel_data(el.tag) && el.undefined_length) {
+        if explicit_vr {
+            out.push_str(vr)
+            out.push_u16_le(0)
+        }
+        if el.undefined_length {
+            push_u32(mut out, 0xFFFFFFFF, big_endian)
+            for item in el.items {
+                write_item(mut out, item, big_endian, explicit_vr, depth + 1)?
+            }
+            push_u16(mut out, 0xFFFE, big_endian)
+            push_u16(mut out, 0xE0DD, big_endian)
+            push_u32(mut out, 0, big_endian)
+        } else {
+            let seq_buf = std.bytes.Bytes.new()
+            for item in el.items {
+                write_item(mut seq_buf, item, big_endian, explicit_vr, depth + 1)?
+            }
+            let seq_len = seq_buf.len()
+            if seq_len > MAX_ELEMENT_LENGTH {
+                fail DicomError.ElementTooLarge { length: seq_len }
+            }
+            push_u32(mut out, seq_len.to_u32(), big_endian)
+            out.push_bytes(seq_buf.view_of())
+        }
+        return
+    }
+
+    let raw_len = el.value.len()
+    let needs_pad = (raw_len & 1) == 1
+    let padded_len = if needs_pad { raw_len + 1 } else { raw_len }
+    if padded_len > MAX_ELEMENT_LENGTH {
+        fail DicomError.ElementTooLarge { length: padded_len }
+    }
+
+    if explicit_vr {
+        out.push_str(vr)
+        if is_extended_vr(vr) {
+            out.push_u16_le(0)
+            push_u32(mut out, padded_len.to_u32(), big_endian)
+        } else {
+            if padded_len > 0xFFFF {
+                fail DicomError.ElementTooLarge { length: padded_len }
+            }
+            push_u16(mut out, padded_len.to_u16(), big_endian)
+        }
+    } else {
+        push_u32(mut out, padded_len.to_u32(), big_endian)
+    }
+
+    out.push_bytes(el.value.view_of())
+    if needs_pad {
+        out.push_byte(pad_byte_for_vr(vr))
+    }
+}
+
+priv fn write_item(
+    mut out: std.bytes.Bytes,
+    item: DicomItem,
+    big_endian: bool,
+    explicit_vr: bool,
+    depth: u64,
+) -> () fails { DicomError } {
+    push_u16(mut out, 0xFFFE, big_endian)
+    push_u16(mut out, 0xE000, big_endian)
+
+    if item.is_raw {
+        let raw_len = item.raw.len()
+        let needs_pad = (raw_len & 1) == 1
+        let padded_len = if needs_pad { raw_len + 1 } else { raw_len }
+        push_u32(mut out, padded_len.to_u32(), big_endian)
+        out.push_bytes(item.raw.view_of())
+        if needs_pad {
+            out.push_byte(0)
+        }
+        return
+    }
+
+    if item.undefined_length {
+        push_u32(mut out, 0xFFFFFFFF, big_endian)
+        for child in item.elements {
+            write_element(mut out, child, big_endian, explicit_vr, depth)?
+        }
+        push_u16(mut out, 0xFFFE, big_endian)
+        push_u16(mut out, 0xE00D, big_endian)
+        push_u32(mut out, 0, big_endian)
+    } else {
+        let item_buf = std.bytes.Bytes.new()
+        for child in item.elements {
+            write_element(mut item_buf, child, big_endian, explicit_vr, depth)?
+        }
+        push_u32(mut out, item_buf.len().to_u32(), big_endian)
+        out.push_bytes(item_buf.view_of())
+    }
+}
+
+priv fn push_u16(mut out: std.bytes.Bytes, v: u16, big_endian: bool) {
+    if big_endian {
+        out.push_u16_be(v)
+    } else {
+        out.push_u16_le(v)
+    }
+}
+
+priv fn push_u32(mut out: std.bytes.Bytes, v: u32, big_endian: bool) {
+    if big_endian {
+        out.push_u32_be(v)
+    } else {
+        out.push_u32_le(v)
+    }
+}

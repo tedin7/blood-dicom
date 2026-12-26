@@ -1,0 +1,717 @@
+namespace dicom
+
+// ── Synthetic DICOM Part 10 builders for tests ───────────────────────────────
+
+priv fn start_part10(ts_uid: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for _ in 0..128 {
+        out.push_byte(0)
+    }
+    out.push_str("DICM")
+
+    let meta = std.bytes.Bytes.new()
+    push_el_str(mut meta, 0x0002, 0x0002, "UI", "1.2.840.10008.5.1.4.1.1.2", false, true)
+    push_el_str(mut meta, 0x0002, 0x0003, "UI", "1.2.3.4.5.6.7.8.9", false, true)
+    push_el_str(mut meta, 0x0002, 0x0010, "UI", ts_uid, false, true)
+
+    out.push_u16_le(0x0002)
+    out.push_u16_le(0x0000)
+    out.push_str("UL")
+    out.push_u16_le(4)
+    out.push_u32_le(meta.len().to_u32())
+    out.push_bytes(meta.view_of())
+    out
+}
+
+priv fn push_tag(mut b: std.bytes.Bytes, g: u16, e: u16, be: bool) {
+    if be {
+        b.push_u16_be(g)
+        b.push_u16_be(e)
+    } else {
+        b.push_u16_le(g)
+        b.push_u16_le(e)
+    }
+}
+
+priv fn push_len32(mut b: std.bytes.Bytes, n: u32, be: bool) {
+    if be { b.push_u32_be(n) } else { b.push_u32_le(n) }
+}
+
+priv fn push_len16(mut b: std.bytes.Bytes, n: u16, be: bool) {
+    if be { b.push_u16_be(n) } else { b.push_u16_le(n) }
+}
+
+priv fn push_el_raw(mut b: std.bytes.Bytes, g: u16, e: u16, vr: str, data: [u8], be: bool, exp: bool) {
+    let pad = (data.len() & 1) == 1
+    let plen = if pad { data.len() + 1 } else { data.len() }
+    push_tag(mut b, g, e, be)
+    if exp {
+        b.push_str(vr)
+        if is_extended_vr(vr) {
+            b.push_u16_le(0)
+            push_len32(mut b, plen.to_u32(), be)
+        } else {
+            push_len16(mut b, plen.to_u16(), be)
+        }
+    } else {
+        push_len32(mut b, plen.to_u32(), be)
+    }
+    b.push_bytes(data)
+    if pad {
+        b.push_byte(pad_byte_for_vr(vr))
+    }
+}
+
+priv fn push_el_str(mut b: std.bytes.Bytes, g: u16, e: u16, vr: str, s: str, be: bool, exp: bool) {
+    let tmp = std.bytes.Bytes.new()
+    tmp.push_str(s)
+    push_el_raw(mut b, g, e, vr, tmp.view_of(), be, exp)
+}
+
+priv fn push_el_u16(mut b: std.bytes.Bytes, g: u16, e: u16, v: u16, be: bool, exp: bool) {
+    let tmp = std.bytes.Bytes.new()
+    if be { tmp.push_u16_be(v) } else { tmp.push_u16_le(v) }
+    push_el_raw(mut b, g, e, "US", tmp.view_of(), be, exp)
+}
+
+priv fn push_seq_header_undef(mut b: std.bytes.Bytes, g: u16, e: u16, be: bool, exp: bool) {
+    push_tag(mut b, g, e, be)
+    if exp {
+        b.push_str("SQ")
+        b.push_u16_le(0)
+    }
+    push_len32(mut b, 0xFFFFFFFF, be)
+}
+
+priv fn push_item_header_undef(mut b: std.bytes.Bytes, be: bool) {
+    push_tag(mut b, 0xFFFE, 0xE000, be)
+    push_len32(mut b, 0xFFFFFFFF, be)
+}
+
+priv fn push_item_delim(mut b: std.bytes.Bytes, be: bool) {
+    push_tag(mut b, 0xFFFE, 0xE00D, be)
+    push_len32(mut b, 0, be)
+}
+
+priv fn push_seq_delim(mut b: std.bytes.Bytes, be: bool) {
+    push_tag(mut b, 0xFFFE, 0xE0DD, be)
+    push_len32(mut b, 0, be)
+}
+
+priv fn build_sample_dicom(ts_uid: str, be: bool, exp: bool) -> Vec<u8> {
+    let b = start_part10(ts_uid)
+    push_el_str(mut b, 0x0008, 0x0020, "DA", "20261201", be, exp)
+    push_el_str(mut b, 0x0008, 0x0050, "SH", "ACC-999", be, exp)
+    push_el_str(mut b, 0x0008, 0x0060, "CS", "CT", be, exp)
+    push_el_str(mut b, 0x0008, 0x0080, "LO", "General Hospital", be, exp)
+    push_el_str(mut b, 0x0008, 0x0081, "ST", "123 Main St", be, exp)
+    push_el_str(mut b, 0x0008, 0x0090, "PN", "Smith^John", be, exp)
+    push_el_str(mut b, 0x0008, 0x1030, "LO", "Chest Study", be, exp)
+    push_el_str(mut b, 0x0008, 0x103E, "LO", "Axial Thin", be, exp)
+    push_el_str(mut b, 0x0008, 0x1040, "LO", "Radiology", be, exp)
+    push_el_str(mut b, 0x0008, 0x1050, "PN", "Jones^Amy", be, exp)
+    push_el_str(mut b, 0x0008, 0x1070, "PN", "Tech^Bob", be, exp)
+    push_el_str(mut b, 0x0010, 0x0010, "PN", "Doe^Jane", be, exp)
+    push_el_str(mut b, 0x0010, 0x0020, "LO", "ID-12345", be, exp)
+    push_el_str(mut b, 0x0010, 0x0030, "DA", "19850412", be, exp)
+    push_el_str(mut b, 0x0010, 0x0040, "CS", "F", be, exp)
+    push_el_u16(mut b, 0x0028, 0x0002, 1, be, exp)
+    push_el_str(mut b, 0x0028, 0x0004, "CS", "MONOCHROME2", be, exp)
+    push_el_u16(mut b, 0x0028, 0x0010, 2, be, exp)
+    push_el_u16(mut b, 0x0028, 0x0011, 2, be, exp)
+    push_el_u16(mut b, 0x0028, 0x0100, 8, be, exp)
+    push_el_u16(mut b, 0x0028, 0x0101, 8, be, exp)
+    push_el_u16(mut b, 0x0028, 0x0102, 7, be, exp)
+    push_el_u16(mut b, 0x0028, 0x0103, 0, be, exp)
+    push_el_str(mut b, 0x0028, 0x1050, "DS", "127.5\\40", be, exp)
+    push_el_str(mut b, 0x0028, 0x1051, "DS", "255\\400", be, exp)
+    push_el_str(mut b, 0x0028, 0x1052, "DS", "0", be, exp)
+    push_el_str(mut b, 0x0028, 0x1053, "DS", "1", be, exp)
+    push_el_raw(mut b, 0x7FE0, 0x0010, "OB", [0, 128, 200, 255], be, exp)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn assert_meta_matches(m: DicomMeta, expected_ts: str) {
+    assert m.transfer_syntax_uid == expected_ts
+    assert m.patient_name == "Doe^Jane"
+    assert m.patient_id == "ID-12345"
+    assert m.patient_birth_date == "19850412"
+    assert m.patient_sex == "F"
+    assert m.study_date == "20261201"
+    assert m.modality == "CT"
+    assert m.institution_name == "General Hospital"
+    assert m.study_description == "Chest Study"
+    assert m.series_description == "Axial Thin"
+    assert m.rows == 2
+    assert m.columns == 2
+    assert m.bits_allocated == 8
+    assert m.bits_stored == 8
+    assert m.high_bit == 7
+    assert m.pixel_representation == 0
+    assert m.samples_per_pixel == 1
+    assert m.photometric_interpretation == "MONOCHROME2"
+    assert m.number_of_frames == 1
+    assert m.has_pixel_data
+    assert !m.is_compressed
+    let wc = m.window_center ?? -1.0
+    let ww = m.window_width ?? -1.0
+    assert wc == 127.5
+    assert ww == 255.0
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+
+test "explicit vr little endian parse and inspect" {
+    let bytes = build_sample_dicom(TS_EXPLICIT_VR_LE, false, true)
+    let m = inspect(bytes.view_of())?
+    assert_meta_matches(m, TS_EXPLICIT_VR_LE)
+}
+
+test "implicit vr little endian parse and inspect" {
+    let bytes = build_sample_dicom(TS_IMPLICIT_VR_LE, false, false)
+    let m = inspect(bytes.view_of())?
+    assert_meta_matches(m, TS_IMPLICIT_VR_LE)
+}
+
+test "explicit vr big endian parse and inspect" {
+    let bytes = build_sample_dicom(TS_EXPLICIT_VR_BE, true, true)
+    let m = inspect(bytes.view_of())?
+    assert_meta_matches(m, TS_EXPLICIT_VR_BE)
+}
+
+test "extended vrs parsed cleanly" {
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_str(mut b, 0x0008, 0x1030, "UC", "unlimited text", false, true)
+    push_el_str(mut b, 0x0008, 0x1190, "UR", "https://example.org", false, true)
+    push_el_str(mut b, 0x0040, 0xA160, "UT", "long notes", false, true)
+    push_el_raw(mut b, 0x0029, 0x1010, "UN", [1, 2, 3, 4], false, true)
+    push_el_raw(mut b, 0x0029, 0x1020, "OF", [0, 0, 0, 0], false, true)
+    push_el_raw(mut b, 0x0029, 0x1030, "OD", [0, 0, 0, 0, 0, 0, 0, 0], false, true)
+    push_el_raw(mut b, 0x0029, 0x1040, "OL", [1, 0, 0, 0], false, true)
+    push_el_raw(mut b, 0x0029, 0x1050, "OV", [1, 0, 0, 0, 0, 0, 0, 0], false, true)
+    push_el_raw(mut b, 0x0029, 0x1060, "SV", [1, 0, 0, 0, 0, 0, 0, 0], false, true)
+    push_el_raw(mut b, 0x0029, 0x1070, "UV", [2, 0, 0, 0, 0, 0, 0, 0], false, true)
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    let m = inspect(bytes.view_of())?
+    assert m.element_count == 14
+}
+
+test "nested sequence with undefined length and delimiters" {
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_str(mut b, 0x0010, 0x0010, "PN", "Top^Patient", false, true)
+    push_seq_header_undef(mut b, 0x0008, 0x1115, false, true)
+    push_item_header_undef(mut b, false)
+    push_el_str(mut b, 0x0008, 0x0060, "CS", "MR", false, true)
+    push_seq_header_undef(mut b, 0x0040, 0x0275, false, true)
+    push_item_header_undef(mut b, false)
+    push_el_str(mut b, 0x0010, 0x0010, "PN", "Nested^Secret", false, true)
+    push_el_str(mut b, 0x0008, 0x0090, "PN", "Doc^Nested", false, true)
+    push_item_delim(mut b, false)
+    push_seq_delim(mut b, false)
+    push_item_delim(mut b, false)
+    push_seq_delim(mut b, false)
+
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    let f = parse(bytes.view_of())?
+    assert f.meta.sequence_count == 2
+    assert f.meta.patient_name == "Top^Patient"
+
+    // Anonymize and verify nested PHI inside SQ is scrubbed!
+    let anon = anonymize_default(bytes.view_of())?
+    let reparsed = parse(anon.view_of())?
+    assert reparsed.meta.patient_name == "ANONYMIZED"
+    assert reparsed.meta.sequence_count == 2
+    let nested_name = ""
+    let nested_doc = ""
+    for el in reparsed.elements {
+        if Tag.eq_ge(el.tag, 0x0008, 0x1115) {
+            for item in el.items {
+                for c1 in item.elements {
+                    if Tag.eq_ge(c1.tag, 0x0040, 0x0275) {
+                        for item2 in c1.items {
+                            for c2 in item2.elements {
+                                if Tag.eq_ge(c2.tag, 0x0010, 0x0010) {
+                                    nested_name = decode_dicom_string(c2.value.view_of())
+                                }
+                                if Tag.eq_ge(c2.tag, 0x0008, 0x0090) {
+                                    nested_doc = decode_dicom_string(c2.value.view_of())
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert nested_name == "ANONYMIZED"
+    assert nested_doc == ""
+}
+
+test "max nesting depth rejected" {
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    for _ in 0..40 {
+        push_seq_header_undef(mut b, 0x0008, 0x1115, false, true)
+        push_item_header_undef(mut b, false)
+    }
+    for _ in 0..40 {
+        push_item_delim(mut b, false)
+        push_seq_delim(mut b, false)
+    }
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    let got_depth_err = try {
+        let _ = parse(bytes.view_of())?
+        false
+    } catch {
+        DicomError.MaxDepthExceeded { .. } => true,
+        _e => fail _e,
+    }
+    assert got_depth_err
+}
+
+test "truncated and malformed inputs rejected" {
+    let short_ok = try {
+        let _ = parse([1, 2, 3])?
+        false
+    } catch {
+        DicomError.TooShort => true,
+        _e => fail _e,
+    }
+    assert short_ok
+
+    let bad_magic = Vec.with_capacity<u8>(140)
+    for _ in 0..140 { bad_magic.push(0) }
+    let magic_ok = try {
+        let _ = parse(bad_magic.view_of())?
+        false
+    } catch {
+        DicomError.NotDicom => true,
+        _e => fail _e,
+    }
+    assert magic_ok
+
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    b.push_u16_le(0x0010)
+    b.push_u16_le(0x0010)
+    b.push_str("PN")
+    b.push_u16_le(20)
+    b.push_str("abc")
+    let trunc_bytes = std.bytes.Bytes.into_vec(move b)
+    let trunc_ok = try {
+        let _ = parse(trunc_bytes.view_of())?
+        false
+    } catch {
+        DicomError.Truncated { .. } => true,
+        _e => fail _e,
+    }
+    assert trunc_ok
+}
+
+test "compressed transfer syntax inspects metadata but rejects render" {
+    let b = start_part10("1.2.840.10008.1.2.4.50")
+    push_el_str(mut b, 0x0010, 0x0010, "PN", "Jpeg^Patient", false, true)
+    push_el_str(mut b, 0x0008, 0x0060, "CS", "CR", false, true)
+    push_el_u16(mut b, 0x0028, 0x0010, 4, false, true)
+    push_el_u16(mut b, 0x0028, 0x0011, 4, false, true)
+    push_el_u16(mut b, 0x0028, 0x0100, 8, false, true)
+    // Encapsulated pixel data (undefined length OB with one fragment).
+    push_tag(mut b, 0x7FE0, 0x0010, false)
+    b.push_str("OB")
+    b.push_u16_le(0)
+    b.push_u32_le(0xFFFFFFFF)
+    push_tag(mut b, 0xFFFE, 0xE000, false)
+    b.push_u32_le(4)
+    b.push_bytes([0xFF, 0xD8, 0xFF, 0xD9])
+    push_seq_delim(mut b, false)
+
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    let m = inspect(bytes.view_of())?
+    assert m.is_compressed
+    assert m.patient_name == "Jpeg^Patient"
+    assert m.has_pixel_data
+
+    let rejected = try {
+        let _ = render_rgba(bytes.view_of(), default_render_options())?
+        false
+    } catch {
+        DicomError.UnsupportedTransferSyntax { .. } => true,
+        _e => fail _e,
+    }
+    assert rejected
+}
+
+test "render monochrome1 and monochrome2 8-bit" {
+    let bytes = build_sample_dicom(TS_EXPLICIT_VR_LE, false, true)
+    let img = render_rgba(bytes.view_of(), default_render_options())?
+    assert img.width == 2 && img.height == 2
+    assert img.rgba.len() == 16
+    assert img.rgba[0] == 0
+    assert img.rgba[3] == 255
+    assert img.rgba[12] == 255
+
+    // MONOCHROME1 inverts output (0 becomes 255, 255 becomes 0).
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_u16(mut b, 0x0028, 0x0002, 1, false, true)
+    push_el_str(mut b, 0x0028, 0x0004, "CS", "MONOCHROME1", false, true)
+    push_el_u16(mut b, 0x0028, 0x0010, 1, false, true)
+    push_el_u16(mut b, 0x0028, 0x0011, 2, false, true)
+    push_el_u16(mut b, 0x0028, 0x0100, 8, false, true)
+    push_el_u16(mut b, 0x0028, 0x0101, 8, false, true)
+    push_el_u16(mut b, 0x0028, 0x0102, 7, false, true)
+    push_el_u16(mut b, 0x0028, 0x0103, 0, false, true)
+    push_el_raw(mut b, 0x7FE0, 0x0010, "OB", [0, 255], false, true)
+    let m1 = std.bytes.Bytes.into_vec(move b)
+    let img1 = render_rgba(m1.view_of(), default_render_options())?
+    assert img1.rgba[0] == 255
+    assert img1.rgba[4] == 0
+}
+
+test "render 16-bit signed with rescale and window level" {
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_u16(mut b, 0x0028, 0x0002, 1, false, true)
+    push_el_str(mut b, 0x0028, 0x0004, "CS", "MONOCHROME2", false, true)
+    push_el_u16(mut b, 0x0028, 0x0010, 1, false, true)
+    push_el_u16(mut b, 0x0028, 0x0011, 3, false, true)
+    push_el_u16(mut b, 0x0028, 0x0100, 16, false, true)
+    push_el_u16(mut b, 0x0028, 0x0101, 16, false, true)
+    push_el_u16(mut b, 0x0028, 0x0102, 15, false, true)
+    push_el_u16(mut b, 0x0028, 0x0103, 1, false, true)
+    // Intercept -1024, slope 1: raw [0, 1024, -100] -> [-1024, 0, -1124]
+    push_el_str(mut b, 0x0028, 0x1052, "DS", "-1024", false, true)
+    push_el_str(mut b, 0x0028, 0x1053, "DS", "1", false, true)
+    let px = std.bytes.Bytes.new()
+    px.push_u16_le(0)
+    px.push_u16_le(1024)
+    px.push_u16_le(0xFF9C) // -100 as signed 16-bit
+    push_el_raw(mut b, 0x7FE0, 0x0010, "OW", px.view_of(), false, true)
+    let bytes = std.bytes.Bytes.into_vec(move b)
+
+    let opts = RenderOptions {
+        frame: 0,
+        window_center: .Some(-512.0),
+        window_width: .Some(1024.0),
+    }
+    let img = render_rgba(bytes.view_of(), opts)?
+    // -1024 -> lo -> 0, 0 -> hi -> 255, -1124 < lo -> 0
+    assert img.rgba[0] == 0
+    assert img.rgba[4] == 255
+    assert img.rgba[8] == 0
+}
+
+test "render 12-bit stored in 16-bit and packed 12-bit" {
+    // 12-bit stored in 16-bit allocated with high_bit = 11.
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_u16(mut b, 0x0028, 0x0002, 1, false, true)
+    push_el_str(mut b, 0x0028, 0x0004, "CS", "MONOCHROME2", false, true)
+    push_el_u16(mut b, 0x0028, 0x0010, 1, false, true)
+    push_el_u16(mut b, 0x0028, 0x0011, 2, false, true)
+    push_el_u16(mut b, 0x0028, 0x0100, 16, false, true)
+    push_el_u16(mut b, 0x0028, 0x0101, 12, false, true)
+    push_el_u16(mut b, 0x0028, 0x0102, 11, false, true)
+    push_el_u16(mut b, 0x0028, 0x0103, 0, false, true)
+    let px = std.bytes.Bytes.new()
+    px.push_u16_le(0xF000) // upper 4 garbage bits masked out -> 0
+    px.push_u16_le(0x0FFF) // 4095
+    push_el_raw(mut b, 0x7FE0, 0x0010, "OW", px.view_of(), false, true)
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    let img = render_rgba(bytes.view_of(), default_render_options())?
+    assert img.rgba[0] == 0
+    assert img.rgba[4] == 255
+
+    // Packed 12-bit (2 pixels in 3 bytes: p0 = 0x000, p1 = 0xFFF).
+    let b2 = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_u16(mut b2, 0x0028, 0x0002, 1, false, true)
+    push_el_str(mut b2, 0x0028, 0x0004, "CS", "MONOCHROME2", false, true)
+    push_el_u16(mut b2, 0x0028, 0x0010, 1, false, true)
+    push_el_u16(mut b2, 0x0028, 0x0011, 2, false, true)
+    push_el_u16(mut b2, 0x0028, 0x0100, 12, false, true)
+    push_el_u16(mut b2, 0x0028, 0x0101, 12, false, true)
+    push_el_u16(mut b2, 0x0028, 0x0102, 11, false, true)
+    push_el_u16(mut b2, 0x0028, 0x0103, 0, false, true)
+    push_el_raw(mut b2, 0x7FE0, 0x0010, "OW", [0x00, 0xF0, 0xFF], false, true)
+    let bytes2 = std.bytes.Bytes.into_vec(move b2)
+    let img2 = render_rgba(bytes2.view_of(), default_render_options())?
+    assert img2.rgba[0] == 0
+    assert img2.rgba[4] == 255
+}
+
+test "render 16-bit big endian" {
+    let b = start_part10(TS_EXPLICIT_VR_BE)
+    push_el_u16(mut b, 0x0028, 0x0002, 1, true, true)
+    push_el_str(mut b, 0x0028, 0x0004, "CS", "MONOCHROME2", true, true)
+    push_el_u16(mut b, 0x0028, 0x0010, 1, true, true)
+    push_el_u16(mut b, 0x0028, 0x0011, 2, true, true)
+    push_el_u16(mut b, 0x0028, 0x0100, 16, true, true)
+    push_el_u16(mut b, 0x0028, 0x0101, 16, true, true)
+    push_el_u16(mut b, 0x0028, 0x0102, 15, true, true)
+    push_el_u16(mut b, 0x0028, 0x0103, 0, true, true)
+    let px = std.bytes.Bytes.new()
+    px.push_u16_be(100)
+    px.push_u16_be(50000)
+    push_el_raw(mut b, 0x7FE0, 0x0010, "OW", px.view_of(), true, true)
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    let img = render_rgba(bytes.view_of(), default_render_options())?
+    assert img.rgba[0] == 0
+    assert img.rgba[4] == 255
+}
+
+test "render rgb planar 0 and planar 1" {
+    // Planar 0 (interleaved)
+    let b0 = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_u16(mut b0, 0x0028, 0x0002, 3, false, true)
+    push_el_str(mut b0, 0x0028, 0x0004, "CS", "RGB", false, true)
+    push_el_u16(mut b0, 0x0028, 0x0006, 0, false, true)
+    push_el_u16(mut b0, 0x0028, 0x0010, 1, false, true)
+    push_el_u16(mut b0, 0x0028, 0x0011, 2, false, true)
+    push_el_u16(mut b0, 0x0028, 0x0100, 8, false, true)
+    push_el_raw(mut b0, 0x7FE0, 0x0010, "OB", [10, 20, 30, 200, 100, 50], false, true)
+    let img0 = render_rgba(std.bytes.Bytes.into_vec(move b0).view_of(), default_render_options())?
+    assert img0.rgba[0] == 10 && img0.rgba[1] == 20 && img0.rgba[2] == 30 && img0.rgba[3] == 255
+    assert img0.rgba[4] == 200 && img0.rgba[5] == 100 && img0.rgba[6] == 50 && img0.rgba[7] == 255
+
+    // Planar 1 (RRR...GGG...BBB...)
+    let b1 = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_u16(mut b1, 0x0028, 0x0002, 3, false, true)
+    push_el_str(mut b1, 0x0028, 0x0004, "CS", "RGB", false, true)
+    push_el_u16(mut b1, 0x0028, 0x0006, 1, false, true)
+    push_el_u16(mut b1, 0x0028, 0x0010, 1, false, true)
+    push_el_u16(mut b1, 0x0028, 0x0011, 2, false, true)
+    push_el_u16(mut b1, 0x0028, 0x0100, 8, false, true)
+    push_el_raw(mut b1, 0x7FE0, 0x0010, "OB", [10, 200, 20, 100, 30, 50], false, true)
+    let img1 = render_rgba(std.bytes.Bytes.into_vec(move b1).view_of(), default_render_options())?
+    assert img1.rgba[0] == 10 && img1.rgba[1] == 20 && img1.rgba[2] == 30 && img1.rgba[3] == 255
+    assert img1.rgba[4] == 200 && img1.rgba[5] == 100 && img1.rgba[6] == 50 && img1.rgba[7] == 255
+}
+
+test "render multi-frame and out-of-range check" {
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_u16(mut b, 0x0028, 0x0002, 1, false, true)
+    push_el_str(mut b, 0x0028, 0x0004, "CS", "MONOCHROME2", false, true)
+    push_el_str(mut b, 0x0028, 0x0008, "IS", "2", false, true)
+    push_el_u16(mut b, 0x0028, 0x0010, 1, false, true)
+    push_el_u16(mut b, 0x0028, 0x0011, 2, false, true)
+    push_el_u16(mut b, 0x0028, 0x0100, 8, false, true)
+    push_el_u16(mut b, 0x0028, 0x0101, 8, false, true)
+    push_el_u16(mut b, 0x0028, 0x0102, 7, false, true)
+    push_el_u16(mut b, 0x0028, 0x0103, 0, false, true)
+    push_el_raw(mut b, 0x7FE0, 0x0010, "OB", [10, 20, 200, 50], false, true)
+    let bytes = std.bytes.Bytes.into_vec(move b)
+
+    let opts0 = RenderOptions { frame: 0, window_center: .None, window_width: .Some(-1.0) }
+    let f0 = render_rgba(bytes.view_of(), opts0)?
+    assert f0.rgba[0] == 0 && f0.rgba[4] == 255
+
+    let opts1 = RenderOptions { frame: 1, window_center: .None, window_width: .None }
+    let f1 = render_rgba(bytes.view_of(), opts1)?
+    assert f1.rgba[0] == 255 && f1.rgba[4] == 0
+
+    let opts2 = RenderOptions { frame: 2, window_center: .None, window_width: .None }
+    let oor = try {
+        let _ = render_rgba(bytes.view_of(), opts2)?
+        false
+    } catch {
+        DicomError.FrameOutOfRange { .. } => true,
+        _e => fail _e,
+    }
+    assert oor
+}
+
+test "anonymizer round-trip preserves pixels and scrubs phi" {
+    let orig = build_sample_dicom(TS_EXPLICIT_VR_LE, false, true)
+    let anon = anonymize_default(orig.view_of())?
+
+    // Verify Part 10 header and group length 0002,0000 accuracy.
+    assert anon[128] == 'D' && anon[129] == 'I' && anon[130] == 'C' && anon[131] == 'M'
+    let parsed = parse(anon.view_of())?
+    assert parsed.meta.patient_name == "ANONYMIZED"
+    assert parsed.meta.patient_id == "ANON"
+    assert parsed.meta.patient_birth_date == ""
+    assert parsed.meta.patient_sex == ""
+    assert parsed.meta.institution_name == ""
+    assert parsed.meta.modality == "CT"
+    assert parsed.meta.study_description == "Chest Study"
+    assert parsed.meta.has_pixel_data
+
+    for el in parsed.elements {
+        if is_phi_tag(el.tag) {
+            if Tag.eq_ge(el.tag, 0x0010, 0x0010) {
+                assert decode_dicom_string(el.value.view_of()) == "ANONYMIZED"
+            } else if Tag.eq_ge(el.tag, 0x0010, 0x0020) {
+                assert decode_dicom_string(el.value.view_of()) == "ANON"
+            } else {
+                assert decode_dicom_string(el.value.view_of()) == ""
+            }
+        }
+    }
+
+    // Pixels remain identical after anonymization.
+    let img = render_rgba(anon.view_of(), default_render_options())?
+    assert img.rgba[0] == 0 && img.rgba[12] == 255
+
+    // Verify Big Endian round-trip too.
+    let orig_be = build_sample_dicom(TS_EXPLICIT_VR_BE, true, true)
+    let anon_be = anonymize_default(orig_be.view_of())?
+    let parsed_be = parse(anon_be.view_of())?
+    assert parsed_be.meta.patient_name == "ANONYMIZED"
+    assert parsed_be.meta.transfer_syntax_uid == TS_EXPLICIT_VR_BE
+    assert parsed_be.meta.has_pixel_data
+}
+
+test "json serialization escapes quotes backslashes and control chars" {
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_str(mut b, 0x0010, 0x0010, "PN", "O\"Brien\\Jr\nX", false, true)
+    push_el_str(mut b, 0x0008, 0x1030, "LO", "Line1\tLine2", false, true)
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    let j = inspect_json(bytes.view_of())?
+    assert j.contains("O\\\"Brien\\\\Jr\\nX")
+    assert j.contains("Line1\\tLine2")
+    let _parsed = std.json.Cursor.new(std.bytes.of_str(j).view_of()).field("patient_name")?.as_str()?
+    assert _parsed == "O\"Brien\\Jr\nX"
+}
+
+test "deflated transfer syntax inspects group 0002 but rejects render" {
+    let b = start_part10(TS_DEFLATED_EXPLICIT_VR_LE)
+    b.push_bytes([0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01])
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    let m = inspect(bytes.view_of())?
+    assert m.is_compressed
+    assert m.transfer_syntax_uid == TS_DEFLATED_EXPLICIT_VR_LE
+    let rejected = try {
+        let _ = render_rgba(bytes.view_of(), default_render_options())?
+        false
+    } catch {
+        DicomError.UnsupportedTransferSyntax { .. } => true,
+        _e => fail _e,
+    }
+    assert rejected
+}
+
+test "anonymizer defined-length nested sq, implicit vr, odd padding, and group length" {
+    // Build a defined-length SQ inside Implicit VR LE containing PHI tags.
+    let inner_item = std.bytes.Bytes.new()
+    push_el_str(mut inner_item, 0x0008, 0x0080, "LO", "Clinic A", false, false)
+    push_el_str(mut inner_item, 0x0008, 0x0090, "PN", "Dr^Secret", false, false)
+    push_el_str(mut inner_item, 0x0008, 0x1155, "UI", "1.2.3.99", false, false)
+    push_el_str(mut inner_item, 0x0010, 0x0010, "PN", "Hidden^One", false, false)
+    push_el_str(mut inner_item, 0x0010, 0x1040, "LO", "99 Oak Rd", false, false)
+    push_el_str(mut inner_item, 0x0010, 0x4000, "LT", "private note", false, false)
+
+    let seq_body = std.bytes.Bytes.new()
+    push_tag(mut seq_body, 0xFFFE, 0xE000, false)
+    push_len32(mut seq_body, inner_item.len().to_u32(), false)
+    seq_body.push_bytes(inner_item.view_of())
+
+    let b = start_part10(TS_IMPLICIT_VR_LE)
+    push_el_str(mut b, 0x0010, 0x0010, "PN", "Jane^Odd", false, false)
+    push_el_str(mut b, 0x0010, 0x0020, "LO", "P-1", false, false)
+    // Identifying sequence 0008,0096 should be emptied.
+    push_tag(mut b, 0x0008, 0x0096, false)
+    push_len32(mut b, seq_body.len().to_u32(), false)
+    b.push_bytes(seq_body.view_of())
+    // Non-identifying sequence 0008,1115 should recurse and scrub children.
+    push_seq_header_undef(mut b, 0x0008, 0x1115, false, false)
+    push_item_header_undef(mut b, false)
+    push_el_str(mut b, 0x0010, 0x0010, "PN", "Inner^Phi", false, false)
+    push_el_str(mut b, 0x0008, 0x0060, "CS", "MR", false, false)
+    push_item_delim(mut b, false)
+    push_seq_delim(mut b, false)
+
+    let orig = std.bytes.Bytes.into_vec(move b)
+    let custom = AnonOptions {
+        patient_name: "ANON1", // odd length (5) -> must pad to 6
+        patient_id: "ID9",     // odd length (3) -> must pad to 4
+        institution_name: "H", // odd length (1) -> must pad to 2
+        replace_dates: true,
+    }
+    let anon = anonymize(orig.view_of(), custom)?
+
+    // Check 0002,0000 exact group length matches bytes up to first non-0002 tag.
+    assert read_u16_at(anon.view_of(), 132, false) == 0x0002
+    assert read_u16_at(anon.view_of(), 134, false) == 0x0000
+    let declared_gl = read_u32_at(anon.view_of(), 140, false).to_u64()
+    let body_start: u64 = 144
+    assert read_u16_at(anon.view_of(), body_start + declared_gl, false) != 0x0002
+
+    let reparsed = parse(anon.view_of())?
+    assert reparsed.meta.transfer_syntax_uid == TS_IMPLICIT_VR_LE
+    assert reparsed.meta.patient_name == "ANON1"
+    assert reparsed.meta.patient_id == "ID9"
+
+    for el in reparsed.elements {
+        // Every non-sequence element value must be even-length.
+        if el.vr != "SQ" {
+            assert (el.value.len() & 1) == 0
+        }
+        if Tag.eq_ge(el.tag, 0x0008, 0x0096) {
+            assert el.items.len() == 0
+        }
+        if Tag.eq_ge(el.tag, 0x0008, 0x1115) {
+            for item in el.items {
+                for child in item.elements {
+                    if Tag.eq_ge(child.tag, 0x0010, 0x0010) {
+                        assert decode_dicom_string(child.value.view_of()) == "ANON1"
+                    }
+                    if Tag.eq_ge(child.tag, 0x0008, 0x0060) {
+                        assert decode_dicom_string(child.value.view_of()) == "MR"
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "12-bit signed with high_bit 11 and shifted high_bit 15" {
+    // Signed 12-bit stored in 16-bit allocated, high_bit=11:
+    // 0x0800 -> -2048, 0x07FF -> +2047
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_u16(mut b, 0x0028, 0x0002, 1, false, true)
+    push_el_str(mut b, 0x0028, 0x0004, "CS", "MONOCHROME2", false, true)
+    push_el_u16(mut b, 0x0028, 0x0010, 1, false, true)
+    push_el_u16(mut b, 0x0028, 0x0011, 2, false, true)
+    push_el_u16(mut b, 0x0028, 0x0100, 16, false, true)
+    push_el_u16(mut b, 0x0028, 0x0101, 12, false, true)
+    push_el_u16(mut b, 0x0028, 0x0102, 11, false, true)
+    push_el_u16(mut b, 0x0028, 0x0103, 1, false, true)
+    let px = std.bytes.Bytes.new()
+    px.push_u16_le(0x0800)
+    px.push_u16_le(0x07FF)
+    push_el_raw(mut b, 0x7FE0, 0x0010, "OW", px.view_of(), false, true)
+    let img = render_rgba(std.bytes.Bytes.into_vec(move b).view_of(), default_render_options())?
+    assert img.rgba[0] == 0
+    assert img.rgba[4] == 255
+    assert img.window_center == -0.5
+
+    // Unsigned 12-bit shifted to top bits (high_bit=15): 0x0000 -> 0, 0xFFF0 -> 4095.
+    let b2 = start_part10(TS_EXPLICIT_VR_LE)
+    push_el_u16(mut b2, 0x0028, 0x0002, 1, false, true)
+    push_el_str(mut b2, 0x0028, 0x0004, "CS", "MONOCHROME2", false, true)
+    push_el_u16(mut b2, 0x0028, 0x0010, 1, false, true)
+    push_el_u16(mut b2, 0x0028, 0x0011, 2, false, true)
+    push_el_u16(mut b2, 0x0028, 0x0100, 16, false, true)
+    push_el_u16(mut b2, 0x0028, 0x0101, 12, false, true)
+    push_el_u16(mut b2, 0x0028, 0x0102, 15, false, true)
+    push_el_u16(mut b2, 0x0028, 0x0103, 0, false, true)
+    let px2 = std.bytes.Bytes.new()
+    px2.push_u16_le(0x000F) // lower 4 bits shifted off -> 0
+    px2.push_u16_le(0xFFF0) // -> 4095
+    push_el_raw(mut b2, 0x7FE0, 0x0010, "OW", px2.view_of(), false, true)
+    let img2 = render_rgba(std.bytes.Bytes.into_vec(move b2).view_of(), default_render_options())?
+    assert img2.rgba[0] == 0
+    assert img2.rgba[4] == 255
+}
+
+test "invalid vr characters rejected" {
+    let b = start_part10(TS_EXPLICIT_VR_LE)
+    b.push_u16_le(0x0010)
+    b.push_u16_le(0x0010)
+    b.push_byte('1')
+    b.push_byte('2')
+    b.push_u16_le(0)
+    let rejected = try {
+        let _ = parse(std.bytes.Bytes.into_vec(move b).view_of())?
+        false
+    } catch {
+        DicomError.Malformed { .. } => true,
+        _e => fail _e,
+    }
+    assert rejected
+}

@@ -1,0 +1,362 @@
+namespace dicom
+
+pub const MAX_FILE_BYTES: u64 = 268435456
+pub const MAX_NESTING_DEPTH: u64 = 32
+pub const MAX_ELEMENTS: u64 = 200000
+pub const MAX_DIMENSION: u64 = 16384
+pub const MAX_PIXELS_PER_FRAME: u64 = 67108864
+pub const MAX_FRAMES: u64 = 4096
+pub const MAX_RGBA_BYTES: u64 = 268435456
+pub const MAX_ELEMENT_LENGTH: u64 = 268435456
+
+pub const TS_IMPLICIT_VR_LE: str = "1.2.840.10008.1.2"
+pub const TS_EXPLICIT_VR_LE: str = "1.2.840.10008.1.2.1"
+pub const TS_DEFLATED_EXPLICIT_VR_LE: str = "1.2.840.10008.1.2.1.99"
+pub const TS_EXPLICIT_VR_BE: str = "1.2.840.10008.1.2.2"
+
+pub enum DicomError {
+    TooShort,
+    NotDicom,
+    FileTooLarge,
+    Truncated { at: u64 },
+    Malformed { at: u64, reason: str },
+    MaxDepthExceeded { depth: u64 },
+    TooManyElements { limit: u64 },
+    ElementTooLarge { length: u64 },
+    UnsupportedTransferSyntax { uid: str },
+    UnsupportedPixelFormat { reason: str },
+    MissingPixelData,
+    FrameOutOfRange { frame: u64, count: u64 },
+    ImageTooLarge { rows: u64, cols: u64 },
+}
+
+pub enum TransferSyntax {
+    ImplicitVRLittleEndian,
+    ExplicitVRLittleEndian,
+    ExplicitVRBigEndian,
+    Compressed { uid: str },
+    Unknown { uid: str },
+}
+
+pub fn TransferSyntax.uid(ts: TransferSyntax) -> str {
+    match ts {
+        TransferSyntax.ImplicitVRLittleEndian => TS_IMPLICIT_VR_LE,
+        TransferSyntax.ExplicitVRLittleEndian => TS_EXPLICIT_VR_LE,
+        TransferSyntax.ExplicitVRBigEndian => TS_EXPLICIT_VR_BE,
+        TransferSyntax.Compressed { uid } => uid.clone(),
+        TransferSyntax.Unknown { uid } => uid.clone(),
+    }
+}
+
+pub fn TransferSyntax.is_big_endian(ts: TransferSyntax) -> bool {
+    match ts {
+        TransferSyntax.ExplicitVRBigEndian => true,
+        _ => false,
+    }
+}
+
+pub fn TransferSyntax.is_explicit_vr(ts: TransferSyntax) -> bool {
+    match ts {
+        TransferSyntax.ImplicitVRLittleEndian => false,
+        _ => true,
+    }
+}
+
+pub fn TransferSyntax.is_compressed(ts: TransferSyntax) -> bool {
+    match ts {
+        TransferSyntax.Compressed { .. } => true,
+        _ => false,
+    }
+}
+
+pub fn classify_transfer_syntax(uid: str) -> TransferSyntax {
+    if uid == TS_IMPLICIT_VR_LE {
+        return TransferSyntax.ImplicitVRLittleEndian
+    }
+    if uid == TS_EXPLICIT_VR_LE || uid.is_empty() {
+        return TransferSyntax.ExplicitVRLittleEndian
+    }
+    if uid == TS_EXPLICIT_VR_BE {
+        return TransferSyntax.ExplicitVRBigEndian
+    }
+    if uid == TS_DEFLATED_EXPLICIT_VR_LE
+        || uid.starts_with("1.2.840.10008.1.2.4.")
+        || uid.starts_with("1.2.840.10008.1.2.5")
+        || uid.starts_with("1.2.840.10008.1.2.6.")
+        || uid.starts_with("1.2.840.10008.1.2.7.")
+        || uid.starts_with("1.2.840.10008.1.2.8.")
+    {
+        return TransferSyntax.Compressed { uid: uid.clone() }
+    }
+    TransferSyntax.Unknown { uid: uid.clone() }
+}
+
+@derive(Copy, Eq)
+pub struct Tag {
+    pub group: u16,
+    pub element: u16,
+}
+
+pub fn Tag.new(group: u16, element: u16) -> Tag {
+    Tag { group: group, element: element }
+}
+
+pub fn Tag.is_item(t: Tag) -> bool {
+    t.group == 0xFFFE && t.element == 0xE000
+}
+
+pub fn Tag.is_item_delim(t: Tag) -> bool {
+    t.group == 0xFFFE && t.element == 0xE00D
+}
+
+pub fn Tag.is_seq_delim(t: Tag) -> bool {
+    t.group == 0xFFFE && t.element == 0xE0DD
+}
+
+pub fn Tag.is_pixel_data(t: Tag) -> bool {
+    t.group == 0x7FE0 && t.element == 0x0010
+}
+
+pub fn Tag.eq_ge(t: Tag, group: u16, element: u16) -> bool {
+    t.group == group && t.element == element
+}
+
+pub fn Tag.to_hex(t: Tag) -> str {
+    let b = std.bytes.Bytes.with_capacity(9)
+    push_hex_u16(mut b, t.group)
+    b.push_byte(',')
+    push_hex_u16(mut b, t.element)
+    std.bytes.Bytes.into_str(move b) catch {
+        std.Malformed { .. } => "0000,0000",
+    }
+}
+
+priv fn push_hex_u16(mut b: std.bytes.Bytes, v: u16) {
+    let digits = b"0123456789ABCDEF"
+    let n0 = ((v >> 12) & 0xF).to_u64()
+    let n1 = ((v >> 8) & 0xF).to_u64()
+    let n2 = ((v >> 4) & 0xF).to_u64()
+    let n3 = (v & 0xF).to_u64()
+    b.push_byte(digits[n0])
+    b.push_byte(digits[n1])
+    b.push_byte(digits[n2])
+    b.push_byte(digits[n3])
+}
+
+pub fn is_extended_vr(vr: str) -> bool {
+    vr == "OB"
+        || vr == "OD"
+        || vr == "OF"
+        || vr == "OL"
+        || vr == "OV"
+        || vr == "OW"
+        || vr == "SQ"
+        || vr == "SV"
+        || vr == "UC"
+        || vr == "UN"
+        || vr == "UR"
+        || vr == "UT"
+        || vr == "UV"
+}
+
+pub fn is_text_space_padded_vr(vr: str) -> bool {
+    vr == "AE"
+        || vr == "AS"
+        || vr == "CS"
+        || vr == "DA"
+        || vr == "DS"
+        || vr == "DT"
+        || vr == "IS"
+        || vr == "LO"
+        || vr == "LT"
+        || vr == "PN"
+        || vr == "SH"
+        || vr == "ST"
+        || vr == "TM"
+        || vr == "UC"
+        || vr == "UR"
+        || vr == "UT"
+}
+
+pub fn pad_byte_for_vr(vr: str) -> u8 {
+    if is_text_space_padded_vr(vr) {
+        0x20
+    } else {
+        0x00
+    }
+}
+
+pub struct DicomElement {
+    pub tag: Tag,
+    pub vr: str,
+    pub explicit_vr: bool,
+    pub undefined_length: bool,
+    pub value: Vec<u8>,
+    pub items: Vec<DicomItem>,
+}
+
+pub struct DicomItem {
+    pub undefined_length: bool,
+    pub is_raw: bool,
+    pub raw: Vec<u8>,
+    pub elements: Vec<DicomElement>,
+}
+
+pub struct DicomMeta {
+    pub patient_name: str,
+    pub patient_id: str,
+    pub patient_birth_date: str,
+    pub patient_sex: str,
+    pub study_date: str,
+    pub modality: str,
+    pub study_description: str,
+    pub series_description: str,
+    pub institution_name: str,
+    pub transfer_syntax_uid: str,
+    pub transfer_syntax: TransferSyntax,
+    pub rows: u32,
+    pub columns: u32,
+    pub bits_allocated: u16,
+    pub bits_stored: u16,
+    pub high_bit: u16,
+    pub pixel_representation: u16,
+    pub samples_per_pixel: u16,
+    pub planar_configuration: u16,
+    pub photometric_interpretation: str,
+    pub window_center: Option<f64>,
+    pub window_width: Option<f64>,
+    pub rescale_slope: f64,
+    pub rescale_intercept: f64,
+    pub number_of_frames: u32,
+    pub element_count: u64,
+    pub sequence_count: u64,
+    pub has_pixel_data: bool,
+    pub is_compressed: bool,
+}
+
+pub fn default_meta() -> DicomMeta {
+    DicomMeta {
+        patient_name: "",
+        patient_id: "",
+        patient_birth_date: "",
+        patient_sex: "",
+        study_date: "",
+        modality: "",
+        study_description: "",
+        series_description: "",
+        institution_name: "",
+        transfer_syntax_uid: TS_EXPLICIT_VR_LE,
+        transfer_syntax: TransferSyntax.ExplicitVRLittleEndian,
+        rows: 0,
+        columns: 0,
+        bits_allocated: 0,
+        bits_stored: 0,
+        high_bit: 0,
+        pixel_representation: 0,
+        samples_per_pixel: 1,
+        planar_configuration: 0,
+        photometric_interpretation: "",
+        window_center: .None,
+        window_width: .None,
+        rescale_slope: 1.0,
+        rescale_intercept: 0.0,
+        number_of_frames: 1,
+        element_count: 0,
+        sequence_count: 0,
+        has_pixel_data: false,
+        is_compressed: false,
+    }
+}
+
+pub struct DicomFile {
+    pub preamble: Vec<u8>,
+    pub meta_elements: Vec<DicomElement>,
+    pub elements: Vec<DicomElement>,
+    pub meta: DicomMeta,
+}
+
+@derive(Copy)
+pub struct RenderOptions {
+    pub frame: u32,
+    pub window_center: Option<f64>,
+    pub window_width: Option<f64>,
+}
+
+pub fn default_render_options() -> RenderOptions {
+    RenderOptions {
+        frame: 0,
+        window_center: .None,
+        window_width: .None,
+    }
+}
+
+pub struct RenderedImage {
+    pub width: u32,
+    pub height: u32,
+    pub frame: u32,
+    pub window_center: f64,
+    pub window_width: f64,
+    pub rgba: Vec<u8>,
+}
+
+pub struct AnonOptions {
+    pub patient_name: str,
+    pub patient_id: str,
+    pub institution_name: str,
+    pub replace_dates: bool,
+}
+
+pub fn default_anon_options() -> AnonOptions {
+    AnonOptions {
+        patient_name: "ANONYMIZED",
+        patient_id: "ANON",
+        institution_name: "",
+        replace_dates: true,
+    }
+}
+
+pub fn version() -> str {
+    "0.1.0"
+}
+
+pub fn error_message(err: DicomError) -> str {
+    match err {
+        DicomError.TooShort => "input shorter than 132-byte DICOM Part 10 header",
+        DicomError.NotDicom => "missing DICM magic bytes at offset 128",
+        DicomError.FileTooLarge => "input exceeds maximum allowed DICOM file size",
+        DicomError.Truncated { at } => "unexpected end of data at offset ${at}",
+        DicomError.Malformed { at, reason } => "malformed DICOM at offset ${at}: $reason",
+        DicomError.MaxDepthExceeded { depth } => "sequence nesting depth $depth exceeds limit $MAX_NESTING_DEPTH",
+        DicomError.TooManyElements { limit } => "element count exceeds limit $limit",
+        DicomError.ElementTooLarge { length } => "element length $length exceeds limit $MAX_ELEMENT_LENGTH",
+        DicomError.UnsupportedTransferSyntax { uid } => "unsupported transfer syntax: $uid",
+        DicomError.UnsupportedPixelFormat { reason } => "unsupported pixel format: $reason",
+        DicomError.MissingPixelData => "missing PixelData element (7FE0,0010)",
+        DicomError.FrameOutOfRange { frame, count } => "frame $frame out of range (count $count)",
+        DicomError.ImageTooLarge { rows, cols } => "image dimensions ${rows}x${cols} exceed limits",
+    }
+}
+
+pub fn inspect(bytes: [u8]) -> DicomMeta fails { DicomError } {
+    let file = parse(bytes)?
+    file.meta
+}
+
+pub fn inspect_json(bytes: [u8]) -> str fails { DicomError } {
+    let meta = inspect(bytes)?
+    meta_to_json(meta)
+}
+
+pub fn render_rgba(bytes: [u8], opts: RenderOptions) -> RenderedImage fails { DicomError } {
+    let file = parse(bytes)?
+    render_file_rgba(file, opts)?
+}
+
+pub fn anonymize(bytes: [u8], opts: AnonOptions) -> Vec<u8> fails { DicomError } {
+    let file = parse(bytes)?
+    anonymize_file(file, opts)?
+}
+
+pub fn anonymize_default(bytes: [u8]) -> Vec<u8> fails { DicomError } {
+    anonymize(bytes, default_anon_options())?
+}
