@@ -6,6 +6,12 @@ Pure-Blood DICOM Part 10 reader, window/level RGBA renderer, and PHI anonymizer,
 
 > Independent community project, not part of Blood.
 
+## Installation
+
+```sh
+blood pkg add github:tedin7/blood-dicom@v0.1.0
+```
+
 ## Capabilities & Safety
 
 - Pure library (`dicom`) requires `caps: []` and uses zero `unsafe` code.
