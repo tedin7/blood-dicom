@@ -1,113 +1,77 @@
-# lastra
+<p align="center">
+  <a href="https://tedin7.github.io/lastra/">
+    <img src="site/headline.png" alt="lastra — Pure-Blood DICOM Part 10 reader, renderer & anonymizer" width="838">
+  </a>
+</p>
 
-[![BloodPkg](https://bloodpkg.org/badge/tedin7/lastra.svg)](https://bloodpkg.org/pkg/tedin7/lastra/)
+<p align="center">
+  <a href="https://tedin7.github.io/lastra/">Live Demo</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="JOIN.md">Join with an agent</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="skills/lastra/SKILL.md">Agent Skill</a> ·
+  <a href="llms.txt">llms.txt</a>
+</p>
 
-[![CI](https://github.com/tedin7/lastra/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/lastra/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+<p align="center">
+  <a href="https://github.com/tedin7/lastra/actions/workflows/ci.yml"><img src="https://github.com/tedin7/lastra/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://bloodpkg.org/pkg/tedin7/lastra/"><img src="https://bloodpkg.org/badge/tedin7/lastra.svg" alt="BloodPkg"></a>
+</p>
 
 Pure-Blood DICOM Part 10 reader, window/level RGBA renderer, and PHI anonymizer, with a standalone WebAssembly (`wasm32-unknown-unknown`) wrapper in `wasm/`.
 
-> Independent community project, not part of Blood.
+> Independent community project, not part of Blood. **Not a medical device.**
 
-## Installation
+## Install
 
 ```sh
 blood pkg add github:tedin7/lastra@v0.1.0
 ```
 
-## Capabilities & Safety
+Use with a coding agent:
 
-- Pure library (`dicom`) requires `caps: []` and uses zero `unsafe` code.
-- Defensive bounds on all untrusted binary inputs:
-  - `MAX_FILE_BYTES`: 256 MiB
-  - `MAX_NESTING_DEPTH`: 32 sequence levels
-  - `MAX_ELEMENTS`: 200,000 elements
-  - `MAX_ELEMENT_LENGTH`: 256 MiB
-  - `MAX_DIMENSION`: 16,384 px per side
-  - `MAX_PIXELS_PER_FRAME`: 67,108,864 px (8192×8192)
-  - `MAX_FRAMES`: 4,096
-  - `MAX_RGBA_BYTES`: 256 MiB
+```sh
+npx skills add tedin7/lastra
+```
+
+Requires zero capabilities (`caps: []`), zero `unsafe`, and zero FFI.
+
+## You need | You write
+
+| You need | You write |
+| --- | --- |
+| Parse DICOM Part 10 metadata | `let meta = dicom.inspect(bytes)?` |
+| Emit RFC 8259 metadata JSON | `let json = dicom.inspect_json(bytes)?` |
+| Render slice to RGBA8 | `let img = dicom.render_rgba(bytes, dicom.default_render_options())?` |
+| Scrub baseline PHI tags | `let anon = dicom.anonymize_default(bytes)?` |
+| Check transfer syntax type | `dicom.classify_transfer_syntax(uid).is_compressed()` |
+
+## Capabilities & Defensive Bounds
+
+- `MAX_FILE_BYTES`: 256 MiB
+- `MAX_NESTING_DEPTH`: 32 sequence levels
+- `MAX_ELEMENTS`: 200,000 elements
+- `MAX_ELEMENT_LENGTH`: 256 MiB
+- `MAX_DIMENSION`: 16,384 px per side
+- `MAX_PIXELS_PER_FRAME`: 67,108,864 px (8192×8192)
+- `MAX_FRAMES`: 4,096
+- `MAX_RGBA_BYTES`: 256 MiB
 
 ## Supported Features
 
-### Transfer Syntaxes
-- Explicit VR Little Endian (`1.2.840.10008.1.2.1`)
-- Implicit VR Little Endian (`1.2.840.10008.1.2`)
-- Explicit VR Big Endian (`1.2.840.10008.1.2.2`)
-- Compressed transfer syntaxes (JPEG/JPEG2000/RLE/Deflated/etc.): metadata inspection succeeds (`is_compressed: true`), while pixel rendering returns `DicomError.UnsupportedTransferSyntax`.
-
-### Value Representations & Sequences
-- Standard 2-byte explicit length VRs.
-- Extended 4-byte explicit length VRs: `OB`, `OD`, `OF`, `OL`, `OV`, `OW`, `SQ`, `SV`, `UC`, `UN`, `UR`, `UT`, `UV`.
-- Defined-length and undefined-length (`0xFFFFFFFF`) sequences (`SQ`) and items (`FFFE,E000`, `FFFE,E00D`, `FFFE,E0DD`), plus encapsulated pixel fragment parsing.
-
-### Metadata & JSON Serialization
-Extracts `PatientName`, `PatientID`, `PatientBirthDate`, `PatientSex`, `StudyDate`, `Modality`, `StudyDescription`, `SeriesDescription`, `InstitutionName`, `TransferSyntaxUID`, `Rows`, `Columns`, `BitsAllocated`, `BitsStored`, `HighBit`, `PixelRepresentation`, `SamplesPerPixel`, `PlanarConfiguration`, `PhotometricInterpretation`, `WindowCenter`, `WindowWidth`, `RescaleSlope`, `RescaleIntercept`, `NumberOfFrames`, plus `element_count`, `sequence_count`, `has_pixel_data`, and `is_compressed`.
-
-JSON output is serialized with `std.json.Writer` (RFC 8259 string escaping; non-finite floats emitted as `null`).
-
-### Pixel Rendering (`RGBA8`)
-- Uncompressed 8-bit, 12-bit (both packed 12-bit and 12-in-16-bit), and 16-bit grayscale:
-  - `MONOCHROME1` (inverted) and `MONOCHROME2`
-  - Signed and unsigned (`PixelRepresentation` 0/1), respecting `BitsStored` and `HighBit`
-  - `RescaleSlope` and `RescaleIntercept`
-  - Configurable `WindowCenter` / `WindowWidth`, falling back to DICOM tag values or automatic min/max when width `<= 0`
-  - Multi-frame selection (`RenderOptions.frame`)
-- Uncompressed 8-bit RGB (`SamplesPerPixel == 3`), interleaved (`PlanarConfiguration == 0`) and planar (`PlanarConfiguration == 1`).
-
-### PHI Anonymizer
-Scrubs/replaces identifying tags recursively across top-level elements and nested `SQ` sequences:
-- Entire patient group `0010,*` (`0010,0010` → `patient_name`, `0010,0020` → `patient_id`, `0010,0030` cleared when `replace_dates` is true, all other `0010,*` cleared/emptied)
-- Group `0008` identifying tags: `0050`, `0080` (replaced with `institution_name`), `0081`, `0082`, `0090`, `0092`, `0094`, `0096`, `1040`, `1048`, `1049`, `1050`, `1052`, `1060`, `1062`, `1070`, `1072`, `1155`
-
-Emits a valid DICOM Part 10 byte stream with a 128-byte zero preamble, `"DICM"` magic, Explicit VR LE group `0002` with recalculated `0002,0000` group length, even-length VR-appropriate padding on every element, and dataset preserved in its original transfer syntax.
-
-## Usage
-
-Add the package to `package.blood` (replace tag with a published release tag):
-
-```blood
-Package {
-    name: "app"
-    deps: [
-        Dep { name: "dicom", source: .Git { url: "https://github.com/tedin7/lastra", tag: "v0.1.0" }, caps: [] }
-    ]
-}
-```
-
-Example:
-
-```blood
-let meta = dicom.inspect(bytes)?
-let json = dicom.inspect_json(bytes)?
-let img = dicom.render_rgba(bytes, dicom.default_render_options())?
-let anon = dicom.anonymize_default(bytes)?
-```
+- **Transfer Syntaxes:** Explicit VR Little Endian (`1.2.840.10008.1.2.1`), Implicit VR Little Endian (`1.2.840.10008.1.2`), Explicit VR Big Endian (`1.2.840.10008.1.2.2`). Compressed syntaxes (JPEG/JPEG2000/RLE/Deflated) inspect cleanly (`is_compressed: true`); pixel rendering returns `DicomError.UnsupportedTransferSyntax`.
+- **Value Representations & Sequences:** standard 2-byte VRs, extended 4-byte VRs (`OB`, `OD`, `OF`, `OL`, `OV`, `OW`, `SQ`, `SV`, `UC`, `UN`, `UR`, `UT`, `UV`), defined/undefined-length `SQ` sequences and encapsulated fragments.
+- **Metadata & JSON:** extracts patient/study/image geometry/window/rescale tags plus `element_count`, `sequence_count`, `has_pixel_data`, `is_compressed`, serialized with `std.json.Writer`.
+- **Pixel Rendering (`RGBA8`):** uncompressed 8/12/16-bit grayscale (`MONOCHROME1`/`MONOCHROME2`, signed/unsigned, `BitsStored`/`HighBit`, `RescaleSlope`/`RescaleIntercept`, Window/Level with auto min/max fallback, multi-frame) and 8-bit RGB (interleaved and planar).
+- **PHI Anonymizer:** recursively scrubs group `0010,*` and identifying group `0008` tags (`0050`, `0080`, `0081`, `0082`, `0090`, `0092`, `0094`, `0096`, `1040`, `1048`, `1049`, `1050`, `1052`, `1060`, `1062`, `1070`, `1072`, `1155`), emitting valid Part 10 with recalculated `0002,0000`.
 
 ## WebAssembly (`wasm_dicom`)
-
-Build the standalone `wasm32-unknown-unknown` cdylib (zero host imports):
 
 ```sh
 blood build wasm_dicom --target wasm32-unknown-unknown --emit cdylib -o dist/blood_dicom.wasm
 ```
 
-Exports:
-- `alloc(size: u32) -> ptr` (16-byte aligned, returns `0` on failure or `size == 0`)
-- `dealloc(ptr, size: u32)`
-- `dicom_inspect_json(in_ptr, in_len, out_ptr, out_len) -> i32`
-- `dicom_render_rgba(in_ptr, in_len, frame, wc, ww, out_rgba_ptr, out_rgba_len, out_dims_ptr, out_dims_len) -> i32`
-- `dicom_anonymize(in_ptr, in_len, out_ptr, out_len) -> i32`
-
-Return values `>= 0` are byte counts written. Negative values are error codes:
-- `-1`: parse / malformed / bounds error
-- `-2`: unsupported (compressed or unknown) transfer syntax
-- `-3`: missing pixel data
-- `-4`: unsupported pixel format
-- `-5`: frame out of range
-- `-6`: image too large
-- `-7`: output buffer too small (`dicom_render_rgba` still writes `[width, height]` to `out_dims` when space allows)
-
-In JavaScript, treat returned pointers as unsigned (`ptr >>> 0`) and recreate typed-array views after any allocation that may grow `memory.buffer`.
+Exports: `alloc`, `dealloc`, `dicom_inspect_json`, `dicom_render_rgba`, `dicom_anonymize`. Error codes: `-1` malformed/bounds, `-2` unsupported transfer syntax, `-3` missing pixel data, `-4` unsupported pixel format, `-5` frame out of range, `-6` image too large, `-7` output buffer too small.
 
 ## Build & Test
 
@@ -115,20 +79,25 @@ In JavaScript, treat returned pointers as unsigned (`ptr >>> 0`) and recreate ty
 blood check --all-errors
 blood test --release
 blood lint
-blood build wasm_dicom --target wasm32-unknown-unknown --emit cdylib -o dist/blood_dicom.wasm
 ```
 
 ## Limits & Disclaimer
 
-- **Uncompressed pixel data only.** Compressed transfer syntaxes (JPEG, JPEG 2000, RLE, Deflated, etc.) are detected for metadata inspection but cannot be decoded to pixels.
-- **Not a medical device.** This library is **not** intended for clinical diagnosis, patient care, or regulatory compliance.
-- **Anonymization scope.** The anonymizer scrubs a well-defined baseline set of identifying tags; it does not perform full DICOM PS3.15 de-identification profiles, UID remapping tables, private-tag auditing, or burned-in pixel text removal. Always validate outputs for your privacy requirements.
-- Built with pre-alpha Blood (`0.0.19`); APIs may change before Blood 1.0.
+- **Uncompressed pixel data only.** Compressed transfer syntaxes are detected for metadata inspection but not decoded to pixels.
+- **Not a medical device.** Not intended for clinical diagnosis, patient care, or regulatory compliance.
+- **Anonymization scope.** Baseline tag scrubbing only — not a full DICOM PS3.15 de-identification profile (no UID remapping tables, private-tag auditing, or burned-in pixel text removal).
+- Built with pre-alpha Blood (`0.0.19`).
+
+## Help build it
+
+Paste this into your coding agent to pick up an [open issue](https://github.com/tedin7/lastra/issues):
+
+```text
+Clone https://github.com/tedin7/lastra, read AGENTS.md, JOIN.md, and docs/ROADMAP.md, pick one open issue, implement it using synthetic fixtures only (zero caps, zero unsafe, preserve all bounds), verify with `blood check --all-errors`, `blood lint`, and `BLOOD_NO_VERDICT_CACHE=1 blood test --release`, and open a focused PR.
+```
+
+See [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
-
-## Notes
-
-Developed with AI assistance.
+MIT — see [LICENSE](LICENSE). Developed with AI assistance.

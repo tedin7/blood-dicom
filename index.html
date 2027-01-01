@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>lastra — Pure-Blood DICOM Part 10 Reader, Renderer &amp; Anonymizer</title>
+<meta name="description" content="Zero-capability pure-Blood DICOM Part 10 parser, Window/Level RGBA8 renderer, baseline PHI anonymizer, and standalone WebAssembly cdylib. Not a medical device.">
+<meta property="og:title" content="lastra — DICOM Part 10 Lightbox & PHI Anonymizer in Blood">
+<meta property="og:description" content="Uncompressed 8/12/16-bit grayscale & RGB RGBA8 rendering with strict 256 MiB / 32-depth bounds.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tedin7.github.io/lastra/">
+<meta property="og:image" content="https://tedin7.github.io/lastra/site/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="lastra — Pure-Blood DICOM Part 10 Reader & Renderer">
+<meta name="twitter:description" content="DICOM Part 10 parser, Window/Level RGBA8 renderer, PHI anonymizer, and WASM cdylib.">
+<meta name="twitter:image" content="https://tedin7.github.io/lastra/site/share.png">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0f14' stroke='%2338bdf8' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='8' ry='10' fill='none' stroke='%23e2e8f0' stroke-width='2'/%3E%3Cline x1='5' y1='16' x2='27' y2='16' stroke='%2338bdf8' stroke-width='1.5'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0b0f14;
+    --surface: #111821;
+    --panel: #151e29;
+    --line: #213142;
+    --bone: #e2e8f0;
+    --muted: #8fa3b8;
+    --cyan: #38bdf8;
+    --cyan-soft: #0c354f;
+    --ok: #34d399;
+    --amber: #fbbf24;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--bone); font-family: var(--sans); font-size: 15.5px; line-height: 1.55; }
+  .shell { max-width: 1140px; margin: 0 auto; padding: 0 20px 64px; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 18px 0; border-bottom: 1px solid var(--line);
+  }
+  .brand { font-weight: 800; font-size: 1.35rem; color: var(--bone); text-decoration: none; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  nav { display: flex; flex-wrap: wrap; gap: 18px; font-size: 0.9rem; }
+  nav a { color: var(--muted); text-decoration: none; font-weight: 600; }
+  nav a:hover { color: var(--cyan); }
+
+  .hero { padding: 40px 0 32px; display: grid; grid-template-columns: 0.95fr 1.05fr; gap: 28px; align-items: center; }
+  .tag { font-family: var(--mono); font-size: 0.78rem; color: var(--cyan); letter-spacing: 0.08em; text-transform: uppercase; margin: 0 0 10px; }
+  h1 { font-size: clamp(2.6rem, 6vw, 4rem); margin: 0 0 12px; line-height: 1.02; color: #f1f5f9; letter-spacing: -0.03em; }
+  .lead { color: var(--muted); margin: 0 0 16px; max-width: 50ch; }
+  .disclaimer {
+    font-size: 0.85rem; color: #fde68a; background: #2c2108; border: 1px solid #92400e;
+    border-radius: 6px; padding: 9px 12px; margin-bottom: 16px;
+  }
+  .meta-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .mp { font-family: var(--mono); font-size: 0.76rem; padding: 4px 10px; border-radius: 4px; background: var(--surface); border: 1px solid var(--line); color: var(--bone); }
+  .mp.c { background: var(--cyan-soft); border-color: var(--cyan); color: #7dd3fc; }
+  .copy-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+    padding: 9px 12px; margin-bottom: 8px; font-family: var(--mono); font-size: 0.8rem; overflow-x: auto;
+  }
+  .copy-row code { white-space: nowrap; color: var(--bone); }
+  .btn {
+    background: var(--cyan); color: #082f49; border: none; border-radius: 4px;
+    padding: 6px 12px; font-family: var(--mono); font-size: 0.76rem; font-weight: 800; cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { background: #7dd3fc; }
+  .btn.dim { background: var(--panel); color: var(--bone); border: 1px solid var(--line); }
+  .btn.dim:hover { border-color: var(--cyan); color: var(--cyan); }
+
+  .lightbox-vid { background: #070a0e; border: 1px solid var(--cyan); border-radius: 10px; overflow: hidden; }
+  .lightbox-vid video { display: block; width: 100%; height: auto; }
+  .vid-bar { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--surface); border-top: 1px solid var(--line); font-family: var(--mono); font-size: 0.76rem; color: var(--muted); }
+
+  section { padding: 34px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 1.55rem; margin: 0 0 8px; color: #f1f5f9; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); margin: 0 0 18px; }
+
+  .dicom-lab { display: grid; grid-template-columns: 320px 1fr; gap: 22px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; align-items: center; }
+  .canvas-box { position: relative; background: #05080b; border: 1px solid var(--cyan); border-radius: 8px; padding: 10px; text-align: center; }
+  canvas { display: block; width: 100%; max-width: 296px; height: auto; margin: 0 auto; border-radius: 4px; }
+  .hud { font-family: var(--mono); font-size: 0.74rem; color: var(--cyan); margin-top: 8px; font-variant-numeric: tabular-nums; display: flex; justify-content: space-between; }
+  .slider-group { margin-bottom: 14px; }
+  .slider-group label { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 0.84rem; margin-bottom: 6px; color: var(--bone); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+  .bounds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-top: 16px; }
+  .bcell { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .bcell span { display: block; font-size: 0.7rem; color: var(--muted); }
+  .bcell strong { font-size: 0.96rem; color: var(--bone); }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th { font-family: var(--mono); font-size: 0.78rem; color: var(--cyan); text-transform: uppercase; background: var(--panel); }
+  td code { font-family: var(--mono); font-size: 0.82rem; color: #7dd3fc; background: var(--bg); padding: 2px 5px; border-radius: 3px; }
+
+  .issue-list { display: grid; gap: 10px; }
+  .issue-card {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--cyan);
+    border-radius: 6px; padding: 12px 14px;
+  }
+  .issue-card a { color: #f1f5f9; text-decoration: none; font-weight: 600; }
+  .issue-card a:hover { color: var(--cyan); }
+  .inum { font-family: var(--mono); font-size: 0.8rem; color: var(--cyan); margin-right: 8px; }
+
+  footer { border-top: 1px solid var(--line); padding-top: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 0.86rem; }
+  footer a { color: var(--cyan); text-decoration: none; }
+
+  @media (max-width: 820px) {
+    .hero, .dicom-lab { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <a class="brand" href="#"><span class="dot"></span>lastra</a>
+    <nav>
+      <a href="#lightbox">Window/Level Lab</a>
+      <a href="#api">API</a>
+      <a href="#issues">Send your agent</a>
+      <a href="https://github.com/tedin7/lastra">GitHub</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <p class="tag">DICOM Part 10 · RGBA8 · PHI Anonymizer</p>
+      <h1>lastra</h1>
+      <p class="lead">Radiology-inspired binary engineering in pure Blood. Parse Explicit/Implicit VR streams, render 8/12/16-bit grayscale &amp; RGB slices with Window/Level to RGBA8, and scrub baseline PHI tags — safely bounded against untrusted inputs.</p>
+      <div class="disclaimer"><strong>Not a medical device:</strong> not intended for clinical diagnosis, patient care, or regulatory PS3.15 compliance.</div>
+      <div class="meta-pills">
+        <span class="mp c">v0.1.0</span>
+        <span class="mp">caps: []</span>
+        <span class="mp">MAX 256 MiB</span>
+        <span class="mp">WASM cdylib</span>
+      </div>
+      <div class="copy-row">
+        <code id="install-cmd">blood pkg add github:tedin7/lastra@v0.1.0</code>
+        <button class="btn" data-copy="install-cmd">Copy</button>
+      </div>
+      <div class="copy-row">
+        <code id="skill-cmd">npx skills add tedin7/lastra</code>
+        <button class="btn dim" data-copy="skill-cmd">Copy</button>
+      </div>
+    </div>
+    <div class="lightbox-vid">
+      <video id="demo-video" autoplay loop muted playsinline preload="metadata" poster="site/share.png">
+        <source src="site/demo.mp4" type="video/mp4">
+      </video>
+      <div class="vid-bar">
+        <span>Part 10 tags → Window/Level → RGBA8 slice</span>
+        <button class="btn dim" id="video-toggle" type="button">Pause</button>
+      </div>
+    </div>
+  </div>
+
+  <section id="lightbox">
+    <h2>Interactive Window / Level Lightbox</h2>
+    <p class="sub">Adjust Window Center (WC) and Window Width (WW) on a synthetic CT Hounsfield-unit phantom rendered directly to an RGBA8 <code>&lt;canvas&gt;</code>, mirroring <code>dicom.render_rgba</code>.</p>
+    <div class="dicom-lab">
+      <div class="canvas-box">
+        <canvas id="phantom" width="240" height="240"></canvas>
+        <div class="hud"><span id="hud-mode">MONOCHROME2</span><span id="hud-wl">WC: 40 · WW: 140</span></div>
+      </div>
+      <div>
+        <div class="slider-group">
+          <label for="wc"><span>Window Center (WC / Level)</span><strong id="wc-val">40 HU</strong></label>
+          <input id="wc" type="range" min="-900" max="800" value="40">
+        </div>
+        <div class="slider-group">
+          <label for="ww"><span>Window Width (WW / Contrast)</span><strong id="ww-val">140 HU</strong></label>
+          <input id="ww" type="range" min="20" max="2000" value="140">
+        </div>
+        <div class="presets">
+          <button class="btn dim" type="button" data-wc="40" data-ww="80">Brain (40/80)</button>
+          <button class="btn dim" type="button" data-wc="40" data-ww="350">Soft Tissue (40/350)</button>
+          <button class="btn dim" type="button" data-wc="350" data-ww="1500">Bone (350/1500)</button>
+          <button class="btn dim" type="button" data-wc="-500" data-ww="1400">Air/Sinus (-500/1400)</button>
+          <button class="btn" id="mono-toggle" type="button">Invert (MONOCHROME1)</button>
+        </div>
+        <div class="bounds-grid">
+          <div class="bcell"><span>MAX_FILE_BYTES</span><strong>256 MiB</strong></div>
+          <div class="bcell"><span>MAX_NESTING_DEPTH</span><strong>32 levels</strong></div>
+          <div class="bcell"><span>MAX_ELEMENTS</span><strong>200,000</strong></div>
+          <div class="bcell"><span>MAX_RGBA_BYTES</span><strong>256 MiB</strong></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="api">
+    <h2>You need | You write</h2>
+    <p class="sub">Zero capabilities (<code>caps: []</code>), zero <code>unsafe</code>, zero FFI, plus standalone <code>wasm_dicom</code> exports.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>You need</th><th>You write</th></tr></thead>
+        <tbody>
+          <tr><td>Inspect Part 10 metadata</td><td><code>let meta = dicom.inspect(bytes)?</code></td></tr>
+          <tr><td>Emit RFC 8259 metadata JSON</td><td><code>let json = dicom.inspect_json(bytes)?</code></td></tr>
+          <tr><td>Render slice to RGBA8</td><td><code>let img = dicom.render_rgba(bytes, dicom.default_render_options())?</code></td></tr>
+          <tr><td>Scrub baseline PHI tags</td><td><code>let anon = dicom.anonymize_default(bytes)?</code></td></tr>
+          <tr><td>Classify transfer syntax</td><td><code>dicom.classify_transfer_syntax(uid).is_compressed()</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="issues">
+    <h2>Send your agent</h2>
+    <p class="sub">Live open issues from <code>tedin7/lastra</code>. Copy a prompt to work on synthetic DICOM fixtures and open a PR.</p>
+    <div class="issue-list" id="issues-list"></div>
+  </section>
+
+  <footer>
+    <span>lastra (<code>dicom</code>) · MIT License · Not a medical device.</span>
+    <span><a href="https://github.com/tedin7/lastra">GitHub</a> · <a href="docs/ROADMAP.md">Roadmap</a> · <a href="SECURITY.md">Security</a> · <a href="llms.txt">llms.txt</a></span>
+  </footer>
+</div>
+
+<script>
+(function(){
+  const vid = document.getElementById("demo-video");
+  const vbtn = document.getElementById("video-toggle");
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    vid.pause(); vid.removeAttribute("autoplay"); vbtn.textContent = "Play";
+  }
+  vbtn.addEventListener("click", () => {
+    if (vid.paused) { vid.play(); vbtn.textContent = "Pause"; }
+    else { vid.pause(); vbtn.textContent = "Play"; }
+  });
+  function copyText(txt, btn) {
+    navigator.clipboard.writeText(txt).then(() => {
+      const old = btn.textContent; btn.textContent = "Copied";
+      setTimeout(() => btn.textContent = old, 1200);
+    });
+  }
+  document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => copyText(document.getElementById(b.dataset.copy).textContent, b)));
+
+  // Synthetic CT phantom canvas (HU values -1000..650)
+  const canvas = document.getElementById("phantom");
+  const ctx = canvas.getContext("2d");
+  const S = canvas.width;
+  const hu = new Float32Array(S * S);
+  const cx = S / 2;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const nx = (x - cx) / (S * 0.44);
+      const ny = (y - cx) / (S * 0.48);
+      let val = -1000;
+      if (nx * nx + ny * ny <= 1.0) val = 650; // skull
+      if ((nx / 0.90) ** 2 + (ny / 0.90) ** 2 <= 1.0) val = 36; // parenchyma
+      if (((nx + 0.14) / 0.14) ** 2 + ((ny - 0.02) / 0.28) ** 2 <= 1.0) val = 8; // ventricle L
+      if (((nx - 0.14) / 0.14) ** 2 + ((ny - 0.02) / 0.28) ** 2 <= 1.0) val = 8; // ventricle R
+      if (((nx - 0.36) / 0.18) ** 2 + ((ny + 0.20) / 0.15) ** 2 <= 1.0) val = 82; // lesion
+      if (((nx + 0.38) / 0.12) ** 2 + ((ny + 0.32) / 0.12) ** 2 <= 1.0) val = 420; // calcification
+      if ((nx / 0.12) ** 2 + ((ny - 0.56) / 0.10) ** 2 <= 1.0) val = -900; // sinus air
+      hu[y * S + x] = val;
+    }
+  }
+  const imgData = ctx.createImageData(S, S);
+  let mono1 = false;
+  function renderSlice() {
+    const wc = parseFloat(document.getElementById("wc").value);
+    const ww = parseFloat(document.getElementById("ww").value);
+    const lo = wc - ww / 2;
+    const inv = 1 / Math.max(1, ww);
+    const d = imgData.data;
+    for (let i = 0; i < S * S; i++) {
+      let g = (hu[i] - lo) * inv;
+      if (g < 0) g = 0; else if (g > 1) g = 1;
+      if (mono1) g = 1 - g;
+      const v = Math.round(g * 255);
+      const o = i * 4;
+      d[o] = Math.round(v * 0.94);
+      d[o + 1] = Math.round(v * 0.97);
+      d[o + 2] = v;
+      d[o + 3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
+    // Subtle cyan crosshair
+    ctx.strokeStyle = "rgba(56,189,248,0.45)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, S); ctx.moveTo(0, cx); ctx.lineTo(S, cx); ctx.stroke();
+    document.getElementById("wc-val").textContent = `${wc} HU`;
+    document.getElementById("ww-val").textContent = `${ww} HU`;
+    document.getElementById("hud-mode").textContent = mono1 ? "MONOCHROME1" : "MONOCHROME2";
+    document.getElementById("hud-wl").textContent = `WC: ${wc} · WW: ${ww}`;
+  }
+  document.getElementById("wc").addEventListener("input", renderSlice);
+  document.getElementById("ww").addEventListener("input", renderSlice);
+  document.getElementById("mono-toggle").addEventListener("click", (e) => {
+    mono1 = !mono1;
+    e.target.textContent = mono1 ? "Normal (MONOCHROME2)" : "Invert (MONOCHROME1)";
+    renderSlice();
+  });
+  document.querySelectorAll("[data-wc]").forEach(b => b.addEventListener("click", () => {
+    document.getElementById("wc").value = b.dataset.wc;
+    document.getElementById("ww").value = b.dataset.ww;
+    renderSlice();
+  }));
+  renderSlice();
+
+  const fallback = [
+    { number: 3, title: "Add pure-Blood RLE Lossless (1.2.840.10008.1.2.5) pixel decoder", html_url: "https://github.com/tedin7/lastra/issues/3" },
+    { number: 2, title: "Add unit tests for MONOCHROME1, signed 16-bit CT (RescaleIntercept -1024), and malformed SQ bounds", html_url: "https://github.com/tedin7/lastra/issues/2" },
+    { number: 1, title: "Report private-tag count and warning during PHI anonymization", html_url: "https://github.com/tedin7/lastra/issues/1" }
+  ];
+  function drawIssues(items) {
+    const root = document.getElementById("issues-list");
+    root.innerHTML = "";
+    items.filter(i => !i.pull_request).forEach(it => {
+      const row = document.createElement("div"); row.className = "issue-card";
+      const prompt = `Clone https://github.com/tedin7/lastra, read AGENTS.md and JOIN.md, implement issue #${it.number} ("${it.title}") using synthetic DICOM fixtures only (caps: [], zero unsafe), run blood check --all-errors, blood lint, and BLOOD_NO_VERDICT_CACHE=1 blood test --release, then open a PR.`;
+      const left = document.createElement("div");
+      left.innerHTML = `<span class="inum">#${it.number}</span>`;
+      const a = document.createElement("a"); a.href = it.html_url; a.target = "_blank"; a.rel = "noopener"; a.textContent = it.title;
+      left.append(a);
+      const btn = document.createElement("button"); btn.className = "btn"; btn.type = "button"; btn.textContent = "Copy agent prompt";
+      btn.addEventListener("click", () => copyText(prompt, btn));
+      row.append(left, btn); root.append(row);
+    });
+  }
+  drawIssues(fallback);
+  fetch("https://api.github.com/repos/tedin7/lastra/issues?state=open&per_page=10")
+    .then(r => r.ok ? r.json() : null)
+    .then(data => { if (Array.isArray(data) && data.length) drawIssues(data); })
+    .catch(() => {});
+})();
+</script>
+</body>
+</html>
