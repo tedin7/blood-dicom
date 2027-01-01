@@ -1,11 +1,11 @@
-# blood-dicom
+# lastra
 
 > Pure-Blood DICOM Part 10 reader, Window/Level RGBA8 renderer, and PHI anonymizer (plus WebAssembly cdylib).
 
 ## Install
 
-- `blood pkg add github:tedin7/blood-dicom@v0.1.0`
-- Repository: https://github.com/tedin7/blood-dicom
+- `blood pkg add github:tedin7/lastra@v0.1.0`
+- Repository: https://github.com/tedin7/lastra
 - Package name: `dicom`
 - Capabilities: caps: [] (zero unsafe, zero FFI; defensive bounds on all inputs; optional wasm_dicom cdylib)
 - Toolchain verified: Blood 0.0.28
@@ -33,5 +33,5 @@
 - [JOIN.md](JOIN.md): One-line coding-agent prompt and contributor quickstart
 - [docs/ROADMAP.md](docs/ROADMAP.md): Current capabilities and planned expansion
 - [CONTRIBUTING.md](CONTRIBUTING.md): Project layout, local checks, and PR checklist
-- [Issues](https://github.com/tedin7/blood-dicom/issues): Scoped `good first issue` and `help wanted` tasks
-- [Discussions](https://github.com/tedin7/blood-dicom/discussions): Design ideas and questions
+- [Issues](https://github.com/tedin7/lastra/issues): Scoped `good first issue` and `help wanted` tasks
+- [Discussions](https://github.com/tedin7/lastra/discussions): Design ideas and questions

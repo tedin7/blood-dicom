@@ -1,4 +1,4 @@
-# Roadmap — `blood-dicom`
+# Roadmap — `lastra`
 
 > Pure-Blood DICOM Part 10 reader, Window/Level RGBA8 renderer, and PHI anonymizer (plus WebAssembly cdylib).
 
@@ -39,6 +39,6 @@
 
 ## Contributing to This Roadmap
 
-- Pick a scoped task from [open issues](https://github.com/tedin7/blood-dicom/issues) or start a thread in [Discussions](https://github.com/tedin7/blood-dicom/discussions).
+- Pick a scoped task from [open issues](https://github.com/tedin7/lastra/issues) or start a thread in [Discussions](https://github.com/tedin7/lastra/discussions).
 - Coding agents can start immediately via [`JOIN.md`](../JOIN.md).
 - See [`CONTRIBUTING.md`](../CONTRIBUTING.md) for local check, lint, and test steps.

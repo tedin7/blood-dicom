@@ -1,8 +1,8 @@
-# blood-dicom
+# lastra
 
-[![BloodPkg](https://bloodpkg.org/badge/tedin7/blood-dicom.svg)](https://bloodpkg.org/pkg/tedin7/blood-dicom/)
+[![BloodPkg](https://bloodpkg.org/badge/tedin7/lastra.svg)](https://bloodpkg.org/pkg/tedin7/lastra/)
 
-[![CI](https://github.com/tedin7/blood-dicom/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/blood-dicom/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+[![CI](https://github.com/tedin7/lastra/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/lastra/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
 
 Pure-Blood DICOM Part 10 reader, window/level RGBA renderer, and PHI anonymizer, with a standalone WebAssembly (`wasm32-unknown-unknown`) wrapper in `wasm/`.
 
@@ -11,7 +11,7 @@ Pure-Blood DICOM Part 10 reader, window/level RGBA renderer, and PHI anonymizer,
 ## Installation
 
 ```sh
-blood pkg add github:tedin7/blood-dicom@v0.1.0
+blood pkg add github:tedin7/lastra@v0.1.0
 ```
 
 ## Capabilities & Safety
@@ -69,7 +69,7 @@ Add the package to `package.blood` (replace tag with a published release tag):
 Package {
     name: "app"
     deps: [
-        Dep { name: "dicom", source: .Git { url: "https://github.com/tedin7/blood-dicom", tag: "v0.1.0" }, caps: [] }
+        Dep { name: "dicom", source: .Git { url: "https://github.com/tedin7/lastra", tag: "v0.1.0" }, caps: [] }
     ]
 }
 ```

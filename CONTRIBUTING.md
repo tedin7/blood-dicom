@@ -1,6 +1,6 @@
-# Contributing to `blood-dicom`
+# Contributing to `lastra`
 
-Thanks for contributing to `blood-dicom`! Contributions from both humans and coding agents are welcome. For a fast agent-ready prompt, see [`JOIN.md`](JOIN.md).
+Thanks for contributing to `lastra`! Contributions from both humans and coding agents are welcome. For a fast agent-ready prompt, see [`JOIN.md`](JOIN.md).
 
 ## Requirements
 
