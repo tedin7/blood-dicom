@@ -1,0 +1,37 @@
+# blood-dicom
+
+> Pure-Blood DICOM Part 10 reader, Window/Level RGBA8 renderer, and PHI anonymizer (plus WebAssembly cdylib).
+
+## Install
+
+- `blood pkg add github:tedin7/blood-dicom@v0.1.0`
+- Repository: https://github.com/tedin7/blood-dicom
+- Package name: `dicom`
+- Capabilities: caps: [] (zero unsafe, zero FFI; defensive bounds on all inputs; optional wasm_dicom cdylib)
+- Toolchain verified: Blood 0.0.28
+
+## What It Does
+
+- Zero-capability (`caps: []`), zero-`unsafe` DICOM Part 10 parser with strict bounds (256 MiB file, 32 nesting depth, 200k elements, 16,384 px max dim).
+- Uncompressed 8/12/16-bit grayscale and 8-bit interleaved/planar RGB rendering to RGBA8.
+- Recursive baseline anonymizer covering patient group `0010,*` and identifying group `0008` tags.
+- Includes non-medical-device disclaimer and standalone `wasm_dicom` `cdylib`.
+
+## Key API
+
+- `dicom.inspect(bytes)` / `dicom.inspect_json(bytes)` — metadata & transfer syntax inspection.
+- `dicom.render_rgba(bytes, opts)` — uncompressed grayscale/RGB rendering with Window/Level and frame selection.
+- `dicom.anonymize_default(bytes)` — baseline Part 10 PHI scrubber preserving transfer syntax.
+
+## Verification
+
+- `blood check --all-errors`, `blood lint`, `BLOOD_NO_VERDICT_CACHE=1 blood test`
+
+## Docs & Onboarding
+
+- [README](README.md): Overview, examples, and limits
+- [JOIN.md](JOIN.md): One-line coding-agent prompt and contributor quickstart
+- [docs/ROADMAP.md](docs/ROADMAP.md): Current capabilities and planned expansion
+- [CONTRIBUTING.md](CONTRIBUTING.md): Project layout, local checks, and PR checklist
+- [Issues](https://github.com/tedin7/blood-dicom/issues): Scoped `good first issue` and `help wanted` tasks
+- [Discussions](https://github.com/tedin7/blood-dicom/discussions): Design ideas and questions

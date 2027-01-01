@@ -2,6 +2,8 @@
 
 [![BloodPkg](https://bloodpkg.org/badge/tedin7/blood-dicom.svg)](https://bloodpkg.org/pkg/tedin7/blood-dicom/)
 
+[![CI](https://github.com/tedin7/blood-dicom/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/blood-dicom/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+
 Pure-Blood DICOM Part 10 reader, window/level RGBA renderer, and PHI anonymizer, with a standalone WebAssembly (`wasm32-unknown-unknown`) wrapper in `wasm/`.
 
 > Independent community project, not part of Blood.
