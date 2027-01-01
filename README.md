@@ -18,6 +18,15 @@
   <a href="https://bloodpkg.org/pkg/tedin7/lastra/"><img src="https://bloodpkg.org/badge/tedin7/lastra.svg" alt="BloodPkg"></a>
 </p>
 
+<p align="center">
+  <a href="https://tedin7.github.io/lastra/">
+    <picture>
+      <source srcset="site/demo.webp" type="image/webp">
+      <img src="site/headline.png" width="800" alt="lastra live demo preview">
+    </picture>
+  </a>
+</p>
+
 Pure-Blood DICOM Part 10 reader, window/level RGBA renderer, and PHI anonymizer, with a standalone WebAssembly (`wasm32-unknown-unknown`) wrapper in `wasm/`.
 
 > Independent community project, not part of Blood. **Not a medical device.**
